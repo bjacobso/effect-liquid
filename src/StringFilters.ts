@@ -10,11 +10,30 @@ const define = (
   minArgs = 0,
   maxArgs = minArgs,
   output: Signature["output"] = "string",
+  extra: Partial<Pick<Signature, "argument" | "positionalArguments" | "coercion">> = {},
 ) => {
+  const positionalArguments =
+    extra.positionalArguments ??
+    (maxArgs > 0 ? Array.from({ length: maxArgs }, () => "string" as const) : undefined);
+  const argument =
+    extra.argument ??
+    (positionalArguments?.every((kind) => kind === "string") ? "string" : undefined);
+  const coercion = extra.coercion ?? {
+    input: "string" as const,
+    ...(maxArgs > 0 ? { arguments: Array.from({ length: maxArgs }, () => "string" as const) } : {}),
+  };
   entries.push([
     name,
     {
-      signature: { input: "any", output, minArgs, maxArgs },
+      signature: {
+        input: "any",
+        output,
+        minArgs,
+        maxArgs,
+        ...(argument ? { argument } : {}),
+        ...(positionalArguments ? { positionalArguments } : {}),
+        coercion,
+      },
       run: (value, args) => Effect.sync(() => run(value, args)),
     },
   ]);
@@ -24,7 +43,8 @@ const text = (
   run: (value: string, args: readonly Value[]) => string,
   min = 0,
   max = min,
-) => define(name, (value, args) => run(stringify(value), args), min, max);
+  extra?: Partial<Pick<Signature, "argument" | "positionalArguments" | "coercion">>,
+) => define(name, (value, args) => run(stringify(value), args), min, max, "string", extra);
 
 text("upcase", (value) => value.toUpperCase());
 text("downcase", (value) => value.toLowerCase());
@@ -33,7 +53,15 @@ for (const name of ["append", "prepend"] as const)
   entries.push([
     name,
     {
-      signature: { input: "any", output: "string", minArgs: 1, maxArgs: 1 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 1,
+        maxArgs: 1,
+        argument: "string",
+        positionalArguments: ["string"],
+        coercion: { input: "string", arguments: ["string"] },
+      },
       run: (value, args) =>
         args.length === 0
           ? Effect.fail(new BuiltinFilterError({ message: `${name} expect 2 arguments` }))
@@ -104,7 +132,15 @@ const hostString = (value: Value): string =>
 entries.push([
   "array_to_sentence_string",
   {
-    signature: { input: "array", output: "unknown", minArgs: 0, maxArgs: 1 },
+    signature: {
+      input: "array",
+      output: "unknown",
+      minArgs: 0,
+      maxArgs: 1,
+      argument: "string",
+      positionalArguments: ["string"],
+      coercion: { input: "none", arguments: ["string"] },
+    },
     run: (value, args) =>
       !isArray(value)
         ? Effect.fail(
@@ -144,6 +180,10 @@ define(
   0,
   2,
   "unknown",
+  {
+    positionalArguments: ["number", "string"],
+    coercion: { input: "string", arguments: ["number", "string"] },
+  },
 );
 text(
   "truncatewords",
@@ -156,6 +196,10 @@ text(
   },
   0,
   2,
+  {
+    positionalArguments: ["number", "string"],
+    coercion: { input: "string", arguments: ["number", "string"] },
+  },
 );
 define(
   "number_of_words",
@@ -180,6 +224,11 @@ define(
   0,
   1,
   "number",
+  {
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "string", arguments: ["none"] },
+  },
 );
 
 text("strip_html", (source) => {

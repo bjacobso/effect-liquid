@@ -1,12 +1,25 @@
 import type { Effect } from "effect";
 import type { Value } from "./Value.js";
+export type ValueKind = "string" | "number" | "boolean" | "any";
+export type CoercionKind = "none" | "string" | "number" | "array" | "boolean";
+export interface FilterCoercion {
+  readonly input: CoercionKind;
+  readonly arguments?: readonly CoercionKind[];
+}
+export interface DefaultBehavior {
+  readonly fallbackOn: readonly ("nil" | "empty" | "false")[];
+  readonly allowFalseOption: "allow_false";
+}
 export interface Signature {
   readonly minArgs: number;
   readonly maxArgs: number;
   readonly input: "any" | "string" | "number" | "array";
-  readonly output: "string" | "number" | "array" | "input" | "unknown";
+  readonly output: "string" | "number" | "boolean" | "array" | "input" | "unknown";
   readonly argument?: "string" | "number";
-  readonly positionalArguments?: readonly ("string" | "number" | "boolean" | "any")[];
+  readonly positionalArguments?: readonly ValueKind[];
+  readonly namedArguments?: Readonly<Record<string, ValueKind>>;
+  readonly coercion?: FilterCoercion;
+  readonly defaultBehavior?: DefaultBehavior;
 }
 export interface FilterCallContext {
   readonly missingArguments: readonly boolean[];

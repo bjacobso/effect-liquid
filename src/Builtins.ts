@@ -31,23 +31,58 @@ const define = (
     name,
     { signature, run: (v, a, n, context) => Effect.sync(() => run(v, a, n, context)) },
   ]);
-define("join", { input: "any", output: "string", minArgs: 0, maxArgs: 1 }, (v, a) =>
-  array(v)
-    .map(hostString)
-    .join(a[0] == null ? " " : stringify(a[0])),
+define(
+  "join",
+  {
+    input: "any",
+    output: "string",
+    minArgs: 0,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "array", arguments: ["string"] },
+  },
+  (v, a) =>
+    array(v)
+      .map(hostString)
+      .join(a[0] == null ? " " : stringify(a[0])),
 );
-define("split", { input: "any", output: "array", minArgs: 1, maxArgs: 1 }, (v, a) =>
-  split(v, a[0]),
+define(
+  "split",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 1,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "string", arguments: ["string"] },
+  },
+  (v, a) => split(v, a[0]),
 );
-define("size", { input: "any", output: "number", minArgs: 0, maxArgs: 0 }, (v) =>
-  typeof v === "string" || isArray(v) ? v.length : 0,
+define(
+  "size",
+  { input: "any", output: "number", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
+  (v) => (typeof v === "string" || isArray(v) ? v.length : 0),
 );
-define("default", { input: "any", output: "input", minArgs: 1, maxArgs: 1 }, (v, a, n) =>
-  v === null ||
-  ((typeof v === "string" || isArray(v)) && empty(v)) ||
-  (v === false && n.allow_false !== true)
-    ? (a[0] ?? null)
-    : v,
+define(
+  "default",
+  {
+    input: "any",
+    output: "input",
+    minArgs: 1,
+    maxArgs: 1,
+    positionalArguments: ["any"],
+    namedArguments: { allow_false: "boolean" },
+    coercion: { input: "none", arguments: ["none"] },
+    defaultBehavior: { fallbackOn: ["nil", "empty", "false"], allowFalseOption: "allow_false" },
+  },
+  (v, a, n) =>
+    v === null ||
+    ((typeof v === "string" || isArray(v)) && empty(v)) ||
+    (v === false && n.allow_false !== true)
+      ? (a[0] ?? null)
+      : v,
 );
 for (const [name, fn] of Object.entries({
   plus: (a: number, b: number) => a + b,
@@ -59,7 +94,15 @@ for (const [name, fn] of Object.entries({
 }))
   define(
     name,
-    { input: "number", output: "number", argument: "number", minArgs: 1, maxArgs: 1 },
+    {
+      input: "number",
+      output: "number",
+      argument: "number",
+      positionalArguments: ["number"],
+      minArgs: 1,
+      maxArgs: 1,
+      coercion: { input: "number", arguments: ["number"] },
+    },
     (v, a) => fn(number(v), number(a[0])),
   );
 define(
@@ -70,6 +113,7 @@ define(
     positionalArguments: ["number", "boolean"],
     minArgs: 1,
     maxArgs: 2,
+    coercion: { input: "number", arguments: ["number", "boolean"] },
   },
   (v, a) => {
     const quotient = number(v) / number(a[0]);
@@ -81,10 +125,22 @@ for (const [name, fn] of Object.entries({
   ceil: Math.ceil,
   floor: Math.floor,
 }))
-  define(name, { input: "number", output: "number", minArgs: 0, maxArgs: 0 }, (v) => fn(number(v)));
+  define(
+    name,
+    { input: "number", output: "number", minArgs: 0, maxArgs: 0, coercion: { input: "number" } },
+    (v) => fn(number(v)),
+  );
 define(
   "round",
-  { input: "number", output: "number", argument: "number", minArgs: 0, maxArgs: 1 },
+  {
+    input: "number",
+    output: "number",
+    argument: "number",
+    positionalArguments: ["number"],
+    minArgs: 0,
+    maxArgs: 1,
+    coercion: { input: "number", arguments: ["number"] },
+  },
   (v, a) => {
     const scale = 10 ** number(a[0]);
     const scaled = number(v) * scale;
@@ -93,19 +149,37 @@ define(
     return (Math.sign(scaled) * Math.round(Math.abs(scaled) * (1 + Number.EPSILON))) / scale;
   },
 );
-define("first", { input: "any", output: "unknown", minArgs: 0, maxArgs: 0 }, (v) =>
-  isArray(v) || typeof v === "string" ? (v[0] ?? null) : null,
+define(
+  "first",
+  { input: "any", output: "unknown", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
+  (v) => (isArray(v) || typeof v === "string" ? (v[0] ?? null) : null),
 );
-define("last", { input: "any", output: "unknown", minArgs: 0, maxArgs: 0 }, (v) =>
-  isArray(v) || typeof v === "string" ? (v[v.length - 1] ?? null) : null,
+define(
+  "last",
+  { input: "any", output: "unknown", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
+  (v) => (isArray(v) || typeof v === "string" ? (v[v.length - 1] ?? null) : null),
 );
-define("reverse", { input: "any", output: "array", minArgs: 0, maxArgs: 0 }, (v) =>
-  [...array(v)].reverse(),
+define(
+  "reverse",
+  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
+  (v) => [...array(v)].reverse(),
 );
-define("map", { input: "any", output: "array", minArgs: 1, maxArgs: 1 }, (v, a) => {
-  const read = propertyReader(a[0]);
-  return array(v).map((item) => read(item) ?? null);
-});
+define(
+  "map",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 1,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "array", arguments: ["string"] },
+  },
+  (v, a) => {
+    const read = propertyReader(a[0]);
+    return array(v).map((item) => read(item) ?? null);
+  },
+);
 // These filters coerce nil to an empty sequence and scalars to one item.
 function array(value: Value | undefined): readonly Value[] {
   return value == null ? [] : isArray(value) ? value : [value];
@@ -139,74 +213,149 @@ function same(left: Value | undefined, right: Value | undefined): boolean {
   return left === right;
 }
 for (const name of ["sort", "sort_natural"] as const)
-  define(name, { input: "any", output: "array", minArgs: 0, maxArgs: 1 }, (v, a) => {
-    const key = a[0] ? propertyReader(a[0]) : (item: Value) => item;
-    return [...array(v)].sort((left, right) => {
-      const x = key(left),
-        y = key(right);
-      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-      const l =
-        name === "sort_natural"
-          ? hostString(x).toLowerCase()
-          : typeof x === "object"
-            ? hostString(x)
-            : x;
-      const r =
-        name === "sort_natural"
-          ? hostString(y).toLowerCase()
-          : typeof y === "object"
-            ? hostString(y)
-            : y;
-      return l < r ? -1 : l > r ? 1 : 0;
-    });
-  });
-define("sum", { input: "any", output: "number", minArgs: 0, maxArgs: 1 }, (v, a) => {
-  const read = a[0] ? propertyReader(a[0]) : (item: Value) => item;
-  return array(v).reduce<number>((total, item) => {
-    const value = numeric(read(item));
-    return total + (Number.isNaN(value) ? 0 : value);
-  }, 0);
-});
-define("compact", { input: "any", output: "array", minArgs: 0, maxArgs: 0 }, (v) =>
-  array(v).filter((item) => item !== null),
+  define(
+    name,
+    {
+      input: "any",
+      output: "array",
+      minArgs: 0,
+      maxArgs: 1,
+      argument: "string",
+      positionalArguments: ["string"],
+      coercion: { input: "array", arguments: ["string"] },
+    },
+    (v, a) => {
+      const key = a[0] ? propertyReader(a[0]) : (item: Value) => item;
+      return [...array(v)].sort((left, right) => {
+        const x = key(left),
+          y = key(right);
+        if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+        const l =
+          name === "sort_natural"
+            ? hostString(x).toLowerCase()
+            : typeof x === "object"
+              ? hostString(x)
+              : x;
+        const r =
+          name === "sort_natural"
+            ? hostString(y).toLowerCase()
+            : typeof y === "object"
+              ? hostString(y)
+              : y;
+        return l < r ? -1 : l > r ? 1 : 0;
+      });
+    },
+  );
+define(
+  "sum",
+  {
+    input: "any",
+    output: "number",
+    minArgs: 0,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "array", arguments: ["string"] },
+  },
+  (v, a) => {
+    const read = a[0] ? propertyReader(a[0]) : (item: Value) => item;
+    return array(v).reduce<number>((total, item) => {
+      const value = numeric(read(item));
+      return total + (Number.isNaN(value) ? 0 : value);
+    }, 0);
+  },
 );
-define("concat", { input: "any", output: "array", minArgs: 0, maxArgs: 1 }, (v, a) => [
-  ...array(v),
-  ...array(a[0]),
-]);
-define("uniq", { input: "any", output: "array", minArgs: 0, maxArgs: 0 }, (v) => [
-  ...new Set(array(v)),
-]);
-define("push", { input: "any", output: "array", minArgs: 0, maxArgs: 1 }, (v, a) => [
-  ...array(v),
-  a[0] ?? null,
-]);
-define("unshift", { input: "any", output: "array", minArgs: 0, maxArgs: 1 }, (v, a) => [
-  a[0] ?? null,
-  ...array(v),
-]);
-define("pop", { input: "any", output: "array", minArgs: 0, maxArgs: 0 }, (v) =>
-  array(v).slice(0, -1),
+define(
+  "compact",
+  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
+  (v) => array(v).filter((item) => item !== null),
 );
-define("shift", { input: "any", output: "array", minArgs: 0, maxArgs: 0 }, (v) =>
-  array(v).slice(1),
+define(
+  "concat",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 0,
+    maxArgs: 1,
+    positionalArguments: ["any"],
+    coercion: { input: "array", arguments: ["array"] },
+  },
+  (v, a) => [...array(v), ...array(a[0])],
 );
-define("slice", { input: "any", output: "unknown", minArgs: 1, maxArgs: 2 }, (v, a) => {
-  if (v === null) return [];
-  const value = isArray(v) ? v : stringify(v);
-  let start = Math.trunc(numeric(a[0])) || 0;
-  const length = a.length < 2 ? 1 : Math.trunc(numeric(a[1])) || 0;
-  if (start < 0) start += value.length;
-  return start < 0 || length < 0 ? (isArray(value) ? [] : "") : value.slice(start, start + length);
-});
+define(
+  "uniq",
+  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
+  (v) => [...new Set(array(v))],
+);
+define(
+  "push",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 0,
+    maxArgs: 1,
+    positionalArguments: ["any"],
+    coercion: { input: "array", arguments: ["none"] },
+  },
+  (v, a) => [...array(v), a[0] ?? null],
+);
+define(
+  "unshift",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 0,
+    maxArgs: 1,
+    positionalArguments: ["any"],
+    coercion: { input: "array", arguments: ["none"] },
+  },
+  (v, a) => [a[0] ?? null, ...array(v)],
+);
+define(
+  "pop",
+  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
+  (v) => array(v).slice(0, -1),
+);
+define(
+  "shift",
+  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
+  (v) => array(v).slice(1),
+);
+define(
+  "slice",
+  {
+    input: "any",
+    output: "unknown",
+    minArgs: 1,
+    maxArgs: 2,
+    argument: "number",
+    positionalArguments: ["number", "number"],
+    coercion: { input: "none", arguments: ["number", "number"] },
+  },
+  (v, a) => {
+    if (v === null) return [];
+    const value = isArray(v) ? v : stringify(v);
+    let start = Math.trunc(numeric(a[0])) || 0;
+    const length = a.length < 2 ? 1 : Math.trunc(numeric(a[1])) || 0;
+    if (start < 0) start += value.length;
+    return start < 0 || length < 0
+      ? isArray(value)
+        ? []
+        : ""
+      : value.slice(start, start + length);
+  },
+);
 for (const name of ["where", "reject", "find", "find_index", "has"] as const)
   define(
     name,
     {
       input: "any",
-      output: name === "where" || name === "reject" ? "array" : "unknown",
+      output:
+        name === "where" || name === "reject" ? "array" : name === "has" ? "boolean" : "unknown",
       minArgs: 1,
       maxArgs: 2,
+      positionalArguments: ["string", "any"],
+      coercion: { input: "array", arguments: ["string", "none"] },
     },
     (v, a, _named, context) => {
       const values = array(v);
@@ -238,36 +387,69 @@ for (const name of ["where", "reject", "find", "find_index", "has"] as const)
           : values[index];
     },
   );
-define("group_by", { input: "any", output: "array", minArgs: 1, maxArgs: 1 }, (v, a) => {
-  const read = propertyReader(a[0], true);
-  const groups = new Map<Value | undefined, Value[]>();
-  const values: readonly Value[] = isArray(v)
-    ? v
-    : typeof v === "string"
+define(
+  "group_by",
+  {
+    input: "any",
+    output: "array",
+    minArgs: 1,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "array", arguments: ["string"] },
+  },
+  (v, a) => {
+    const read = propertyReader(a[0], true);
+    const groups = new Map<Value | undefined, Value[]>();
+    const values: readonly Value[] = isArray(v)
       ? v
-        ? [v]
-        : []
-      : v && typeof v === "object"
-        ? Object.entries(v).map(([key, item]) => [key, item])
-        : [];
-  for (const item of values) {
-    const key = read(item);
-    const members = groups.get(key);
-    if (members) members.push(item);
-    else groups.set(key, [item]);
-  }
-  return [...groups].map(([name, items]) => ({ ...(name === undefined ? {} : { name }), items }));
-});
-define("raw", { input: "any", output: "input", minArgs: 0, maxArgs: 0 }, (v) => v);
+      : typeof v === "string"
+        ? v
+          ? [v]
+          : []
+        : v && typeof v === "object"
+          ? Object.entries(v).map(([key, item]) => [key, item])
+          : [];
+    for (const item of values) {
+      const key = read(item);
+      const members = groups.get(key);
+      if (members) members.push(item);
+      else groups.set(key, [item]);
+    }
+    return [...groups].map(([name, items]) => ({
+      ...(name === undefined ? {} : { name }),
+      items,
+    }));
+  },
+);
+define(
+  "raw",
+  { input: "any", output: "input", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
+  (v) => v,
+);
 for (const name of ["json", "jsonify", "inspect"])
-  define(name, { input: "any", output: "string", minArgs: 0, maxArgs: 1 }, (v, a) =>
-    JSON.stringify(
-      v,
-      null,
-      typeof a[0] === "string" || typeof a[0] === "number" ? a[0] : undefined,
-    ),
+  define(
+    name,
+    {
+      input: "any",
+      output: "string",
+      minArgs: 0,
+      maxArgs: 1,
+      positionalArguments: ["any"],
+      coercion: { input: "none", arguments: ["none"] },
+    },
+    (v, a) =>
+      JSON.stringify(
+        v,
+        null,
+        typeof a[0] === "string" || typeof a[0] === "number" ? a[0] : undefined,
+      ),
   );
-define("to_integer", { input: "any", output: "number", minArgs: 0, maxArgs: 0 }, (v) => numeric(v));
+define(
+  "to_integer",
+  { input: "any", output: "number", minArgs: 0, maxArgs: 0, coercion: { input: "number" } },
+  (v) => numeric(v),
+);
 for (const operation of ["where", "reject", "find", "find_index", "has", "group_by"] as const)
   entries.push([
     `${operation}_exp`,
@@ -278,9 +460,14 @@ for (const operation of ["where", "reject", "find", "find_index", "has", "group_
         output:
           operation === "where" || operation === "reject" || operation === "group_by"
             ? "array"
-            : "unknown",
+            : operation === "has"
+              ? "boolean"
+              : "unknown",
         minArgs: 2,
         maxArgs: 2,
+        argument: "string",
+        positionalArguments: ["string", "string"],
+        coercion: { input: "array", arguments: ["none", "none"] },
       },
     },
   ]);

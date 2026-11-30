@@ -16,7 +16,13 @@ const entries: [string, Filter<BuiltinFilterError>][] = Object.entries(operation
   ([name, operation]) => [
     name,
     {
-      signature: { input: "any", output: "string", minArgs: 0, maxArgs: 0 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 0,
+        maxArgs: 0,
+        coercion: { input: "string" },
+      },
       run: (value) =>
         Effect.try({
           try: () => operation(stringify(value)),
@@ -72,7 +78,14 @@ function slug(value: Value, args: readonly Value[]): string {
 entries.push([
   "slugify",
   {
-    signature: { input: "any", output: "string", minArgs: 0, maxArgs: 2 },
+    signature: {
+      input: "any",
+      output: "string",
+      minArgs: 0,
+      maxArgs: 2,
+      positionalArguments: ["string", "boolean"],
+      coercion: { input: "string", arguments: ["string", "boolean"] },
+    },
     run: (value, args) => Effect.sync(() => slug(value, args)),
   },
 ]);
