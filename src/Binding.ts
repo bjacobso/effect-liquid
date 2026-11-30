@@ -1,8 +1,137 @@
+import type { Node } from "./Ast.js";
+
 /** Shared environment boundaries: assignments target the template frame; loop names shadow it. */
 export interface Flow<T> {
   readonly values: Map<string, T>;
   readonly locals: Map<string, T>;
 }
+
+export type TagKind = Node["_tag"];
+
+export interface TagMetadata {
+  readonly tag: TagKind;
+  readonly scope: "none" | "template" | "local" | "isolated-partial" | "shared-partial";
+  readonly controlFlow: "sequential" | "branch" | "multi-branch" | "loop" | "transfer" | "partial";
+  readonly bindings: readonly ("assign" | "capture" | "loop" | "builtin" | "counter")[];
+  readonly restoresShadowedLocals: boolean;
+  readonly readsBeforeWrite?: boolean;
+  readonly writesAfterBody?: boolean;
+}
+
+export const builtinTagMetadata: Readonly<Record<TagKind, TagMetadata>> = {
+  Text: {
+    tag: "Text",
+    scope: "none",
+    controlFlow: "sequential",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Output: {
+    tag: "Output",
+    scope: "none",
+    controlFlow: "sequential",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Counter: {
+    tag: "Counter",
+    scope: "template",
+    controlFlow: "sequential",
+    bindings: ["counter"],
+    restoresShadowedLocals: false,
+    readsBeforeWrite: true,
+  },
+  Cycle: {
+    tag: "Cycle",
+    scope: "none",
+    controlFlow: "sequential",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Assign: {
+    tag: "Assign",
+    scope: "template",
+    controlFlow: "sequential",
+    bindings: ["assign"],
+    restoresShadowedLocals: false,
+    readsBeforeWrite: true,
+  },
+  Capture: {
+    tag: "Capture",
+    scope: "template",
+    controlFlow: "sequential",
+    bindings: ["capture"],
+    restoresShadowedLocals: false,
+    writesAfterBody: true,
+  },
+  If: {
+    tag: "If",
+    scope: "none",
+    controlFlow: "branch",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Case: {
+    tag: "Case",
+    scope: "none",
+    controlFlow: "multi-branch",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  For: {
+    tag: "For",
+    scope: "local",
+    controlFlow: "loop",
+    bindings: ["loop", "builtin"],
+    restoresShadowedLocals: true,
+  },
+  TableRow: {
+    tag: "TableRow",
+    scope: "local",
+    controlFlow: "loop",
+    bindings: ["loop", "builtin"],
+    restoresShadowedLocals: true,
+  },
+  Break: {
+    tag: "Break",
+    scope: "none",
+    controlFlow: "transfer",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Continue: {
+    tag: "Continue",
+    scope: "none",
+    controlFlow: "transfer",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Block: {
+    tag: "Block",
+    scope: "local",
+    controlFlow: "sequential",
+    bindings: ["builtin"],
+    restoresShadowedLocals: true,
+  },
+  Layout: {
+    tag: "Layout",
+    scope: "none",
+    controlFlow: "partial",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+  Partial: {
+    tag: "Partial",
+    scope: "isolated-partial",
+    controlFlow: "partial",
+    bindings: [],
+    restoresShadowedLocals: false,
+  },
+};
+
+export const tagMetadata = (node: { readonly _tag: string }): TagMetadata | undefined =>
+  Object.getOwnPropertyDescriptor(builtinTagMetadata, node._tag)?.value as TagMetadata | undefined;
+
 export const make = <T>(): Flow<T> => ({ values: new Map(), locals: new Map() });
 export const fork = <T>(flow: Flow<T>): Flow<T> => ({
   values: new Map(flow.values),
@@ -25,4 +154,26 @@ export function join<T>(
     }
     target.values.set(name, value);
   }
+}
+
+export function joinInto<T>(
+  base: Flow<T>,
+  branches: readonly Flow<T>[],
+  merge: (values: readonly (T | undefined)[]) => T,
+): Flow<T> {
+  const next = fork(base);
+  join(next, branches, merge);
+  return next;
+}
+
+export function valuesEqual<T>(
+  a: Flow<T>,
+  b: Flow<T>,
+  equals: (left: T | undefined, right: T | undefined) => boolean,
+): boolean {
+  if (a.values.size !== b.values.size) return false;
+  for (const [name, value] of a.values) {
+    if (!b.values.has(name) || !equals(value, b.values.get(name))) return false;
+  }
+  return true;
 }
