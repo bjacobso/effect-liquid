@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Option, Stream } from "effect";
 import type { Document, Expression, Node } from "./Ast.js";
 import { registry as builtins } from "./Builtins.js";
 import { DEFAULT_DATE_FORMAT, dateOptionsRef } from "./DateFilters.js";
@@ -40,6 +40,7 @@ export interface Config {
   readonly maxSteps: number;
   readonly maxIterations: number;
   readonly maxOutputBytes: number;
+  readonly maxCaptureBytes: number | undefined;
   readonly maxDepth: number;
   readonly maxRenderMs: number | undefined;
   readonly maxMemory: number | undefined;
@@ -60,6 +61,7 @@ export const defaults: Config = {
   maxSteps: 1_000_000,
   maxIterations: 100_000,
   maxOutputBytes: 10_000_000,
+  maxCaptureBytes: undefined,
   maxDepth: 64,
   maxRenderMs: undefined,
   maxMemory: undefined,
@@ -81,6 +83,8 @@ interface State {
   steps: number;
   iterations: number;
   outputBytes: number;
+  bufferedBytes: number;
+  bufferingDepth: number;
   memoryAlloc: number;
   deadline: number | undefined;
   control: "break" | "continue" | undefined;
@@ -423,10 +427,66 @@ function evaluate<E, R>(
     }
   });
 }
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+function collectBounded<E, R>(
+  stream: Stream.Stream<string, Failure<E>, R | TemplateLoader>,
+  state: State,
+  span: Span,
+  kind: "capture" | "layout",
+): Effect.Effect<string, Failure<E>, R | TemplateLoader> {
+  const maxBytes = state.config.maxCaptureBytes ?? state.config.maxOutputBytes;
+  return Effect.suspend(() => {
+    const parts: string[] = [];
+    state.bufferingDepth++;
+    return Stream.runForEach(stream, (chunk) =>
+      Effect.gen(function* () {
+        const chunkBytes = utf8ByteLength(chunk);
+        if (state.bufferedBytes + chunkBytes > maxBytes) {
+          return yield* Effect.fail(
+            new RenderError({
+              code: "ResourceLimitExceeded",
+              message:
+                kind === "capture"
+                  ? "Capture buffer limit exceeded"
+                  : "Layout buffer limit exceeded",
+              span,
+            }),
+          );
+        }
+        state.bufferedBytes += chunkBytes;
+        yield* alloc(state, chunk.length, span);
+        parts.push(chunk);
+      }),
+    ).pipe(
+      Effect.map(() => parts.join("")),
+      Effect.ensuring(
+        Effect.sync(() => {
+          state.bufferingDepth--;
+        }),
+      ),
+    );
+  });
+}
 function resolveTemplateName<E, R>(
   template: Expression,
   state: State,
   registry: Registry<E, R>,
+  span: Span,
 ): Effect.Effect<string, Failure<E>, R | TemplateLoader> {
   return Effect.gen(function* () {
     if (!state.config.dynamicPartials) {
@@ -454,8 +514,7 @@ function resolveTemplateName<E, R>(
         ...state.delimiters,
         groupedExpressions: state.groupedExpressions,
       });
-      const chunks = yield* Stream.runCollect(nodes(nameDocument.body, state, registry));
-      name = Array.from(chunks).join("");
+      name = yield* collectBounded(nodes(nameDocument.body, state, registry), state, span, "capture");
     }
     return name;
   });
@@ -466,9 +525,12 @@ function nodes<E, R>(
   registry: Registry<E, R>,
   allowInterruptedFirst = false,
 ): Stream.Stream<string, Failure<E>, R | TemplateLoader> {
-  return Stream.fromIterable(body.entries()).pipe(
-    Stream.flatMap(([index, node]) =>
-      Stream.suspend(() =>
+  return Stream.unfold(0, (index) =>
+    index < body.length ? Option.some([index, index + 1] as const) : Option.none(),
+  ).pipe(
+    Stream.flatMap((index) => {
+      const node = body[index]!;
+      return Stream.suspend(() =>
         state.control && !(allowInterruptedFirst && index === 0)
           ? Stream.empty
           : Stream.unwrap(
@@ -478,16 +540,19 @@ function nodes<E, R>(
                 const output = (text: string) =>
                   Stream.fromEffect(
                     Effect.gen(function* () {
-                      state.outputBytes += new TextEncoder().encode(text).length;
-                      if (state.outputBytes > state.config.maxOutputBytes)
-                        return yield* Effect.fail(
-                          new RenderError({
-                            code: "ResourceLimitExceeded",
-                            message: "Output limit exceeded",
-                            span: node.span,
-                          }),
-                        );
-                      yield* alloc(state, text.length, node.span);
+                      if (state.bufferingDepth === 0) {
+                        const bytes = utf8ByteLength(text);
+                        if (state.outputBytes + bytes > state.config.maxOutputBytes)
+                          return yield* Effect.fail(
+                            new RenderError({
+                              code: "ResourceLimitExceeded",
+                              message: "Output limit exceeded",
+                              span: node.span,
+                            }),
+                          );
+                        state.outputBytes += bytes;
+                        yield* alloc(state, text.length, node.span);
+                      }
                       return text;
                     }),
                   );
@@ -535,12 +600,12 @@ function nodes<E, R>(
                     state.scopes[2]![node.name] = (yield* ev(node.expression)) ?? null;
                     return Stream.empty;
                   case "Capture": {
-                    const value = yield* Stream.runFold(
+                    const value = yield* collectBounded(
                       nodes(node.body, state, registry),
-                      "",
-                      (a, b) => a + b,
+                      state,
+                      node.span,
+                      "capture",
                     );
-                    yield* alloc(state, value.length, node.span);
                     state.scopes[2]![node.name] = value;
                     return Stream.empty;
                   }
@@ -566,9 +631,14 @@ function nodes<E, R>(
                     const value =
                       node.expression._tag === "Special" ? "" : yield* ev(node.expression);
                     let branchHit = false;
-                    const branches = Stream.fromIterable(node.branches).pipe(
-                      Stream.flatMap((branch) =>
-                        Stream.unwrap(
+                    const branches = Stream.unfold(0, (index) =>
+                      index < node.branches.length
+                        ? Option.some([index, index + 1] as const)
+                        : Option.none(),
+                    ).pipe(
+                      Stream.flatMap((index) => {
+                        const branch = node.branches[index]!;
+                        return Stream.unwrap(
                           Effect.gen(function* () {
                             for (const test of branch.values) {
                               const matched =
@@ -584,8 +654,8 @@ function nodes<E, R>(
                             }
                             return Stream.empty;
                           }),
-                        ),
-                      ),
+                        );
+                      }),
                     );
                     return Stream.concat(
                       branches,
@@ -639,62 +709,74 @@ function nodes<E, R>(
                         : values.length;
                     if (!values.length) return Stream.empty;
                     let stopped = false;
-                    return Stream.fromIterable(
-                      values.map((value, index) => ({ value, index })),
+                    return Stream.unfold(0, (index) =>
+                      index < values.length && !stopped
+                        ? Option.some([index, index + 1] as const)
+                        : Option.none(),
                     ).pipe(
-                      Stream.flatMap(({ value, index }) =>
-                        Stream.suspend(() => {
-                          if (stopped) return Stream.empty;
-                          if (++state.iterations > state.config.maxIterations)
-                            return Stream.fail(
-                              new RenderError({
-                                code: "ResourceLimitExceeded",
-                                message: "Iteration limit exceeded",
-                                span: node.span,
-                              }),
-                            );
-                          state.scopes.push({
-                            [node.name]: value,
-                            [node._tag === "TableRow" ? "tablerowloop" : "forloop"]: {
-                              ...loopInfo(index, values.length, node.loopName),
-                              ...(node._tag === "TableRow"
-                                ? {
-                                    row: Math.floor(index / cols) + 1,
-                                    col: (index % cols) + 1,
-                                    col0: index % cols,
-                                    col_first: index % cols === 0,
-                                    col_last: (index % cols) + 1 === cols,
-                                  }
-                                : {}),
-                            },
-                          });
-                          let content = nodes(node.body, state, registry, node._tag === "TableRow");
-                          if (node._tag === "TableRow") {
-                            const prefix =
-                              (index % cols === 0
-                                ? `<tr class="row${Math.floor(index / cols) + 1}">`
-                                : "") + `<td class="col${(index % cols) + 1}">`;
-                            const suffix =
-                              "</td>" +
-                              ((index + 1) % cols === 0 || index === values.length - 1
-                                ? "</tr>"
-                                : "");
-                            content = Stream.concat(
-                              Stream.concat(output(prefix), content),
-                              output(suffix),
-                            );
-                          }
-                          return content.pipe(
-                            Stream.ensuring(
+                      Stream.flatMap((index) =>
+                        Stream.unwrapScoped(
+                          Effect.gen(function* () {
+                            if (stopped) return Stream.empty;
+                            if (++state.iterations > state.config.maxIterations)
+                              return yield* Effect.fail(
+                                new RenderError({
+                                  code: "ResourceLimitExceeded",
+                                  message: "Iteration limit exceeded",
+                                  span: node.span,
+                                }),
+                              );
+                            const value = values[index]!;
+                            yield* Effect.acquireRelease(
                               Effect.sync(() => {
-                                state.scopes.pop();
-                                if (node._tag === "For" && state.control === "break")
-                                  stopped = true;
-                                if (node._tag === "For") state.control = undefined;
+                                state.scopes.push({
+                                  [node.name]: value,
+                                  [node._tag === "TableRow" ? "tablerowloop" : "forloop"]: {
+                                    ...loopInfo(index, values.length, node.loopName),
+                                    ...(node._tag === "TableRow"
+                                      ? {
+                                          row: Math.floor(index / cols) + 1,
+                                          col: (index % cols) + 1,
+                                          col0: index % cols,
+                                          col_first: index % cols === 0,
+                                          col_last: (index % cols) + 1 === cols,
+                                        }
+                                      : {}),
+                                  },
+                                });
                               }),
-                            ),
-                          );
-                        }),
+                              () =>
+                                Effect.sync(() => {
+                                  state.scopes.pop();
+                                  if (node._tag === "For" && state.control === "break")
+                                    stopped = true;
+                                  if (node._tag === "For") state.control = undefined;
+                                }),
+                            );
+                            let content = nodes(
+                              node.body,
+                              state,
+                              registry,
+                              node._tag === "TableRow",
+                            );
+                            if (node._tag === "TableRow") {
+                              const prefix =
+                                (index % cols === 0
+                                  ? `<tr class="row${Math.floor(index / cols) + 1}">`
+                                  : "") + `<td class="col${(index % cols) + 1}">`;
+                              const suffix =
+                                "</td>" +
+                                ((index + 1) % cols === 0 || index === values.length - 1
+                                  ? "</tr>"
+                                  : "");
+                              content = Stream.concat(
+                                Stream.concat(output(prefix), content),
+                                output(suffix),
+                              );
+                            }
+                            return content;
+                          }),
+                        ),
                       ),
                     );
                   }
@@ -705,9 +787,12 @@ function nodes<E, R>(
                     }
                     const override = state.layoutBlocks.get(node.name);
                     if (!override) return nodes(node.body, state, registry);
-                    const parent = Array.from(
-                      yield* Stream.runCollect(nodes(node.body, state, registry)),
-                    ).join("");
+                    const parent = yield* collectBounded(
+                      nodes(node.body, state, registry),
+                      state,
+                      node.span,
+                      "layout",
+                    );
                     state.scopes.push({ block: { super: parent } });
                     return nodes(override, state, registry).pipe(
                       Stream.ensuring(
@@ -727,12 +812,27 @@ function nodes<E, R>(
                           span: node.span,
                         }),
                       );
-                    const name = yield* resolveTemplateName(node.template, state, registry);
+                    const name = yield* resolveTemplateName(
+                      node.template,
+                      state,
+                      registry,
+                      node.span,
+                    );
                     const previousStore = state.layoutStore;
                     const previousBlocks = state.layoutBlocks;
                     state.layoutStore = true;
                     state.layoutBlocks = new Map();
-                    const html = yield* Stream.runCollect(nodes(node.body, state, registry)).pipe(
+                    const html = yield* collectBounded(
+                      nodes(node.body, state, registry),
+                      state,
+                      node.span,
+                      "layout",
+                    ).pipe(
+                      Effect.onError(() =>
+                        Effect.sync(() => {
+                          state.layoutBlocks = previousBlocks;
+                        }),
+                      ),
                       Effect.ensuring(
                         Effect.sync(() => {
                           state.layoutStore = previousStore;
@@ -741,9 +841,7 @@ function nodes<E, R>(
                     );
                     const blocks = state.layoutBlocks;
                     if (!blocks.has(""))
-                      blocks.set("", [
-                        { _tag: "Text", value: Array.from(html).join(""), span: node.span },
-                      ]);
+                      blocks.set("", [{ _tag: "Text", value: html, span: node.span }]);
                     for (const [key, value] of previousBlocks) blocks.set(key, value);
                     state.layoutBlocks = blocks;
                     const args: Record<string, Value> = Object.create(null);
@@ -778,7 +876,12 @@ function nodes<E, R>(
                           span: node.span,
                         }),
                       );
-                    const name = yield* resolveTemplateName(node.template, state, registry);
+                    const name = yield* resolveTemplateName(
+                      node.template,
+                      state,
+                      registry,
+                      node.span,
+                    );
                     const args: Record<string, Value> = Object.create(null);
                     for (const [key, value] of Object.entries(node.args))
                       args[key] = (yield* ev(value)) ?? null;
@@ -817,12 +920,15 @@ function nodes<E, R>(
                       state.continuations = new Map();
                     }
                     state.depth++;
-                    return Stream.fromIterable(
-                      items.map((value, index) => ({ value, index })),
+                    return Stream.unfold(0, (index) =>
+                      index < items.length
+                        ? Option.some([index, index + 1] as const)
+                        : Option.none(),
                     ).pipe(
-                      Stream.flatMap(({ value, index }) =>
+                      Stream.flatMap((index) =>
                         Stream.suspend(() => {
                           if (node.mode === "include" && state.control) return Stream.empty;
+                          const value = items[index]!;
                           if (node.for) {
                             if (++state.iterations > state.config.maxIterations)
                               return Stream.fail(
@@ -856,8 +962,8 @@ function nodes<E, R>(
                 }
               }),
             ),
-      ),
-    ),
+      );
+    }),
   );
 }
 export function renderStream(
@@ -921,6 +1027,17 @@ export function renderStream<E = never, R = never>(
             span: at,
           }),
         );
+      if (
+        config.maxCaptureBytes !== undefined &&
+        (!Number.isSafeInteger(config.maxCaptureBytes) || config.maxCaptureBytes < 1)
+      )
+        return yield* Effect.fail(
+          new RenderError({
+            code: "InvalidOperation",
+            message: "Invalid limit: maxCaptureBytes",
+            span: at,
+          }),
+        );
       const value = yield* normalize(context, at);
       const globals = yield* normalize(config.globals, at);
       if (
@@ -949,6 +1066,8 @@ export function renderStream<E = never, R = never>(
         steps: 0,
         iterations: 0,
         outputBytes: 0,
+        bufferedBytes: 0,
+        bufferingDepth: 0,
         memoryAlloc: 0,
         deadline:
           config.maxRenderMs !== undefined ? performance.now() + config.maxRenderMs : undefined,

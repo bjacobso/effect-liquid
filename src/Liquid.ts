@@ -9,6 +9,13 @@ export { parse } from "./Parser.js";
 export { analyzeProject } from "./Project.js";
 export { render, renderStream } from "./Render.js";
 export {
+  type ReadableStreamOptions,
+  toByteReadableStream,
+  toByteReadableStreamEffect,
+  toReadableStream,
+  toReadableStreamEffect,
+} from "./StreamAdapter.js";
+export {
   makeCache,
   type TemplateCache,
   type TemplateCacheOptions,

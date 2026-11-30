@@ -76,6 +76,10 @@
       "types": "./dist/Source.d.ts",
       "import": "./dist/Source.js"
     },
+    "./StreamAdapter": {
+      "types": "./dist/StreamAdapter.d.ts",
+      "import": "./dist/StreamAdapter.js"
+    },
     "./TemplateLoader": {
       "types": "./dist/TemplateLoader.d.ts",
       "import": "./dist/TemplateLoader.js"
