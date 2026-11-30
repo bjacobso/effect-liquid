@@ -2,8 +2,7 @@ import { Context, Effect, Either, Layer } from "effect";
 import type { Document } from "./Ast.js";
 import { LoadError, type ParseError } from "./Diagnostic.js";
 import type { Registry } from "./Filter.js";
-import type { ParseOptions } from "./Lexer.js";
-import { parse } from "./Parser.js";
+import { type ParseOptions, parse } from "./Parser.js";
 import type { Source } from "./Source.js";
 
 export interface Loader {
@@ -89,6 +88,14 @@ export interface TemplateCache {
   readonly stats: () => TemplateCacheStats;
 }
 
+export class TemplateCacheService extends Context.Tag("effect-liquid/TemplateCache")<
+  TemplateCacheService,
+  TemplateCache
+>() {}
+
+export const cacheLayer = (options: TemplateCacheOptions = {}): Layer.Layer<TemplateCacheService> =>
+  Layer.sync(TemplateCacheService, () => makeCache(options));
+
 const registryIds = new WeakMap<object, number>();
 let nextRegistryId = 1;
 
@@ -107,7 +114,18 @@ export const parseOptionsKey = (options?: ParseOptions): string => {
   if (!options) return "";
   const entries = Object.entries(options)
     .filter(([, value]) => value !== undefined)
-    .sort(([a], [b]) => a.localeCompare(b));
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => {
+      if (key === "tags" && value && typeof value === "object" && "tags" in value) {
+        const tagMap = (value as { readonly tags: ReadonlyMap<string, { readonly kind: string }> })
+          .tags;
+        const tagEntries = [...tagMap.entries()]
+          .map(([name, tag]) => [name, tag.kind] as const)
+          .sort(([a], [b]) => a.localeCompare(b));
+        return [key, tagEntries] as const;
+      }
+      return [key, value] as const;
+    });
   return JSON.stringify(entries);
 };
 

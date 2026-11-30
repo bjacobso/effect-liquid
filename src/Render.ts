@@ -1,11 +1,11 @@
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { type Clock, Context, Effect, Layer, Option, Stream } from "effect";
 import type { Document, Expression, Node } from "./Ast.js";
 import { registry as builtins } from "./Builtins.js";
-import { DEFAULT_DATE_FORMAT, dateOptionsRef } from "./DateFilters.js";
+import { type DateOptions, DEFAULT_DATE_FORMAT, dateOptionsRef } from "./DateFilters.js";
 import {
   BuiltinFilterError,
   FilterFailure,
-  type LoadError,
+  LoadError,
   ParseError,
   RenderError,
   TagFailure,
@@ -14,9 +14,15 @@ import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
 import type { DelimiterOptions, WhitespaceOptions } from "./Lexer.js";
 import { parse } from "./Parser.js";
-import type { Span } from "./Source.js";
-import { empty as emptyTags, parseTagArgs, type TagRegistry } from "./Tag.js";
-import { TemplateLoader } from "./TemplateLoader.js";
+import type { Source, Span } from "./Source.js";
+import {
+  empty as emptyTags,
+  parseTagArgs,
+  type TagEvalError,
+  type TagRegistry,
+  type TagRuntimeError,
+} from "./Tag.js";
+import { type TemplateCache, TemplateCacheService, TemplateLoader } from "./TemplateLoader.js";
 import {
   blank,
   empty,
@@ -88,7 +94,9 @@ interface State {
   bufferedBytes: number;
   bufferingDepth: number;
   memoryAlloc: number;
+  clock: Clock.Clock;
   deadline: number | undefined;
+  cache: TemplateCache | undefined;
   control: "break" | "continue" | undefined;
   depth: number;
   filterDepth: number;
@@ -104,9 +112,43 @@ type Failure<EF, ET = never> =
   | FilterFailure<EF | BuiltinFilterError>
   | TagFailure<ET>;
 
-class InternalTagEvalFailure {
-  readonly _tag = "InternalTagEvalFailure";
-  constructor(readonly error: unknown) {}
+function isTagRuntimeError(error: unknown): error is TagRuntimeError {
+  return (
+    error instanceof RenderError ||
+    error instanceof ParseError ||
+    error instanceof LoadError ||
+    error instanceof FilterFailure ||
+    error instanceof TagFailure
+  );
+}
+
+function locallyDateOptions<A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+  options: DateOptions,
+): Stream.Stream<A, E, R> {
+  return Stream.fromPull(
+    Stream.toPull(stream).pipe(
+      Effect.locally(dateOptionsRef, options),
+      Effect.map((pull) => Effect.locally(pull, dateOptionsRef, options)),
+    ),
+  );
+}
+
+function parseLoadedSource<EF, RF, ET, RT>(
+  source: Source,
+  state: State,
+  registry: Registry<EF, RF>,
+  tags: TagRegistry<ET, RT>,
+): Effect.Effect<Document, ParseError> {
+  const parseOptions = {
+    ...state.whitespace,
+    ...state.delimiters,
+    groupedExpressions: state.groupedExpressions,
+    tags,
+  };
+  return state.cache
+    ? state.cache.getOrParse(source, parseOptions, registry)
+    : parse(source, parseOptions);
 }
 
 function snapshotScope(state: State): Record<string, Value> {
@@ -123,7 +165,7 @@ function tick(state: State, at: Span): Effect.Effect<void, RenderError> {
     return Effect.fail(
       new RenderError({ code: "ResourceLimitExceeded", message: "Work limit exceeded", span: at }),
     );
-  if (state.deadline !== undefined && performance.now() > state.deadline)
+  if (state.deadline !== undefined && state.clock.unsafeCurrentTimeMillis() > state.deadline)
     return Effect.fail(
       new RenderError({
         code: "ResourceLimitExceeded",
@@ -429,12 +471,6 @@ function evaluate<E, R>(
             jekyllWhere: state.config.jekyllWhere,
           })
           .pipe(
-            Effect.locally(dateOptionsRef, {
-              dateFormat: state.config.dateFormat,
-              locale: state.config.locale,
-              preserveTimezones: state.config.preserveTimezones,
-              timezoneOffset: state.config.timezoneOffset,
-            }),
             Effect.mapError(
               (cause) => new FilterFailure({ name: expression.name, cause, span: expression.span }),
             ),
@@ -881,12 +917,7 @@ function nodes<EF, RF, ET, RT>(
                       args[key] = (yield* ev(value)) ?? null;
                     const loader = yield* TemplateLoader;
                     const source = yield* loader.load(name, node.span.sourceId, "layout");
-                    const document = yield* parse(source, {
-                      ...state.whitespace,
-                      ...state.delimiters,
-                      groupedExpressions: state.groupedExpressions,
-                      tags,
-                    });
+                    const document = yield* parseLoadedSource(source, state, registry, tags);
                     state.scopes.push(args);
                     state.depth++;
                     return nodes(document.body, state, registry, tags).pipe(
@@ -936,12 +967,7 @@ function nodes<EF, RF, ET, RT>(
                     if (!items.length) return Stream.empty;
                     const loader = yield* TemplateLoader;
                     const source = yield* loader.load(name, node.span.sourceId, node.mode);
-                    const document = yield* parse(source, {
-                      ...state.whitespace,
-                      ...state.delimiters,
-                      groupedExpressions: state.groupedExpressions,
-                      tags,
-                    });
+                    const document = yield* parseLoadedSource(source, state, registry, tags);
                     const old = state.scopes;
                     const oldCycles = state.cycles;
                     const oldContinuations = state.continuations;
@@ -1028,28 +1054,26 @@ function nodes<EF, RF, ET, RT>(
                     const capturedContext = yield* Effect.context<RF | RT | TemplateLoader>();
                     const evaluateExpr = (
                       expr: string | Expression,
-                    ): Effect.Effect<Value | undefined> =>
+                    ): Effect.Effect<Value | undefined, TagEvalError> =>
                       Effect.suspend(() => {
-                        let astExpr: Expression;
                         if (typeof expr === "string") {
-                          try {
-                            astExpr = embeddedExpression(
-                              expr,
-                              node.argsSpan,
-                              state.groupedExpressions,
-                            );
-                          } catch (error) {
-                            if (error instanceof ParseError) {
-                              return Effect.die(new InternalTagEvalFailure(error));
-                            }
-                            throw error;
-                          }
-                        } else {
-                          astExpr = expr;
+                          return Effect.try({
+                            try: () =>
+                              embeddedExpression(expr, node.argsSpan, state.groupedExpressions),
+                            catch: (error) => {
+                              if (error instanceof ParseError) return error;
+                              throw error;
+                            },
+                          }).pipe(
+                            Effect.flatMap((astExpr) =>
+                              evaluate(astExpr, state, registry).pipe(
+                                Effect.provide(capturedContext),
+                              ),
+                            ),
+                          );
                         }
-                        return evaluate(astExpr, state, registry).pipe(
+                        return evaluate(expr, state, registry).pipe(
                           Effect.provide(capturedContext),
-                          Effect.catchAll((error) => Effect.die(new InternalTagEvalFailure(error))),
                         );
                       });
                     const baseCtx = {
@@ -1074,7 +1098,9 @@ function nodes<EF, RF, ET, RT>(
                             ...baseCtx,
                             kind: "block",
                             body: node.body ?? [],
-                            renderBody: (locals?: Readonly<Record<string, Value>>) =>
+                            renderBody: (
+                              locals?: Readonly<Record<string, Value>>,
+                            ): Effect.Effect<string, TagRuntimeError> =>
                               Effect.suspend(() => {
                                 if (locals) state.scopes.push({ ...locals });
                                 return collectBounded(
@@ -1084,9 +1110,6 @@ function nodes<EF, RF, ET, RT>(
                                   "capture",
                                 ).pipe(
                                   Effect.provide(capturedContext),
-                                  Effect.catchAll((error) =>
-                                    Effect.die(new InternalTagEvalFailure(error)),
-                                  ),
                                   Effect.ensuring(
                                     Effect.sync(() => {
                                       if (locals) state.scopes.pop();
@@ -1097,12 +1120,14 @@ function nodes<EF, RF, ET, RT>(
                           });
                     const result = yield* runEffect.pipe(
                       Effect.mapError(
-                        (cause) => new TagFailure({ name: node.name, cause, span: node.span }),
-                      ),
-                      Effect.catchSomeDefect((defect) =>
-                        defect instanceof InternalTagEvalFailure
-                          ? Option.some(Effect.fail(defect.error as Failure<EF, ET>))
-                          : Option.none(),
+                        (error): Failure<EF, ET> =>
+                          isTagRuntimeError(error)
+                            ? (error as Failure<EF, ET>)
+                            : new TagFailure({
+                                name: node.name,
+                                cause: error as ET,
+                                span: node.span,
+                              }),
                       ),
                     );
                     if (typeof result === "string" && result.length > 0) {
@@ -1219,6 +1244,8 @@ export function renderStream<EF = never, RF = never, ET = never, RT = never>(
             span: at,
           }),
         );
+      const clock = yield* Effect.clock;
+      const cache = Option.getOrUndefined(yield* Effect.serviceOption(TemplateCacheService));
       const state: State = {
         scopes: [
           globals as Record<string, Value>,
@@ -1233,8 +1260,12 @@ export function renderStream<EF = never, RF = never, ET = never, RT = never>(
         bufferedBytes: 0,
         bufferingDepth: 0,
         memoryAlloc: 0,
+        clock,
         deadline:
-          config.maxRenderMs !== undefined ? performance.now() + config.maxRenderMs : undefined,
+          config.maxRenderMs !== undefined
+            ? clock.unsafeCurrentTimeMillis() + config.maxRenderMs
+            : undefined,
+        cache,
         control: undefined,
         depth: 0,
         filterDepth: 0,
@@ -1246,7 +1277,19 @@ export function renderStream<EF = never, RF = never, ET = never, RT = never>(
         delimiters: document.delimiters ?? {},
         config,
       };
-      return nodes(document.body, state, registry, tags);
+      return locallyDateOptions(nodes(document.body, state, registry, tags), {
+        dateFormat: config.dateFormat,
+        locale: config.locale,
+        preserveTimezones: config.preserveTimezones,
+        timezoneOffset: config.timezoneOffset,
+      });
+    }),
+  ).pipe(
+    Stream.withSpan("liquid.renderStream", {
+      attributes: {
+        "liquid.source_id": document.source.id,
+        "liquid.nodes": document.body.length,
+      },
     }),
   );
 }
@@ -1277,7 +1320,12 @@ export function render<EF = never, RF = never, ET = never, RT = never>(
   registry: Registry<EF | BuiltinFilterError, RF> = builtins,
   tags: TagRegistry<ET, RT> = emptyTags as TagRegistry<ET, RT>,
 ): Effect.Effect<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader> {
-  return Stream.runFold(renderStream(document, context, registry, tags), "", (a, b) => a + b).pipe(
-    Effect.withSpan("liquid.render"),
+  return Stream.mkString(renderStream(document, context, registry, tags)).pipe(
+    Effect.withSpan("liquid.render", {
+      attributes: {
+        "liquid.source_id": document.source.id,
+        "liquid.nodes": document.body.length,
+      },
+    }),
   );
 }

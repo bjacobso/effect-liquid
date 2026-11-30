@@ -1,4 +1,4 @@
-import { Effect, FiberRef } from "effect";
+import { Clock, Effect, FiberRef } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { Filter, Signature } from "./Filter.js";
 import { stringify, type Value } from "./Value.js";
@@ -78,6 +78,7 @@ function resolveTimezone(
 function resolveDate(
   value: Value,
   options: DateOptions,
+  nowMillis: number,
   timezoneArg?: Value,
 ): ResolvedDate | undefined {
   if (value === null) return undefined;
@@ -94,7 +95,7 @@ function resolveDate(
     ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
   } else if (typeof value === "string") {
     if (value === "now" || value === "today") {
-      instant = new Date(Date.now());
+      instant = new Date(nowMillis);
       ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
     } else if (/^\d+$/.test(value)) {
       instant = new Date(Number(value) * 1000);
@@ -246,8 +247,14 @@ function format(resolved: ResolvedDate, pattern: string): string {
   );
 }
 
-function run(name: string, value: Value, args: readonly Value[], options: DateOptions): Value {
-  const resolved = resolveDate(value, options, name === "date" ? args[1] : undefined);
+function run(
+  name: string,
+  value: Value,
+  args: readonly Value[],
+  options: DateOptions,
+  nowMillis: number,
+): Value {
+  const resolved = resolveDate(value, options, nowMillis, name === "date" ? args[1] : undefined);
   if (!resolved) return value;
   if (name === "date") {
     return format(
@@ -314,10 +321,14 @@ export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
     signature: signatures[name]!,
     run: (value, args) =>
       Effect.flatMap(FiberRef.get(dateOptionsRef), (options) =>
-        Effect.try({
-          try: () => run(name, value, args, options),
-          catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
-        }),
+        Effect.flatMap(
+          value === "now" || value === "today" ? Clock.currentTimeMillis : Effect.succeed(0),
+          (nowMillis) =>
+            Effect.try({
+              try: () => run(name, value, args, options, nowMillis),
+              catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
+            }),
+        ),
       ),
   },
 ]);
