@@ -352,10 +352,15 @@ export const check = <E = never, R = never>(
           return T.boolean;
         }
         case "Filter": {
-          const input = infer(e.input, env, e.name === "default");
+          const filter = registry.filters.get(e.name);
+          const signature = filter?.signature;
+          const input = infer(
+            e.input,
+            env,
+            e.name === "default" || (guard && signature?.input === "any"),
+          );
           const args = e.args.map((a) => infer(a, env));
           for (const a of Object.values(e.named)) infer(a, env);
-          const signature = registry.filters.get(e.name)?.signature;
           if (!signature) return unknown(`Missing filter signature: ${e.name}`, e.span);
           if (args.length < signature.minArgs || args.length > signature.maxArgs)
             report("FilterArity", `Invalid argument count for '${e.name}'`, e.span);
@@ -391,7 +396,6 @@ export const check = <E = never, R = never>(
                 strict ? "error" : "warning",
               );
           });
-          const filter = registry.filters.get(e.name);
           if (filter && "expression" in filter) {
             const item = boundedUnion(
               T.members(input).map((t) => {
@@ -545,6 +549,8 @@ export const check = <E = never, R = never>(
               return T.string;
             case "number":
               return T.number;
+            case "boolean":
+              return T.boolean;
             case "array":
               if (e.name === "split") return T.array(T.string);
               if (e.name === "reverse") return T.array(sequenceElement(input, e.span));

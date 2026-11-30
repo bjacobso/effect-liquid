@@ -186,16 +186,22 @@ export class Expressions {
     return left;
   }
   comparison(): Expression {
-    let left = this.atom();
+    let left = this.conditionOperand();
     if (["==", "!=", ">", "<", ">=", "<=", "contains"].some((x) => this.peek(x))) {
       const operator = this.words[this.pos++]!.text;
-      const right = this.atom();
+      const right = this.conditionOperand();
       left = { _tag: "Binary", operator, left, right, span: { ...left.span, end: right.span.end } };
     }
     return left;
   }
-  pipeline(condition = false): Expression {
-    let input = condition ? this.condition() : this.atom();
+  private conditionOperand(): Expression {
+    const atom = this.atom();
+    const next = this.words[this.pos + 1];
+    if (this.peek("|") && next && !next.quoted && identifier.test(next.text))
+      return this.applyFilters(atom);
+    return atom;
+  }
+  private applyFilters(input: Expression): Expression {
     let filters = 0;
     while (this.take("|")) {
       if (++filters > this.maxDepth) this.fail("Filter nesting limit exceeded");
@@ -221,6 +227,9 @@ export class Expressions {
       };
     }
     return input;
+  }
+  pipeline(condition = false): Expression {
+    return this.applyFilters(condition ? this.condition() : this.atom());
   }
 }
 /** Parse an expression string without executing it or rewriting it as a template. */
