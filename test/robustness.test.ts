@@ -71,7 +71,7 @@ it("invalidates a guard after direct and branch assignment", async () => {
     expect(result.passed).toBe(false);
   }
 });
-it("does not certify unmodeled loop-carried assignments", async () => {
+it("catches incompatible loop-carried assignments via bounded fixed-point checking", async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       return yield* Liquid.check(
@@ -82,8 +82,8 @@ it("does not certify unmodeled loop-carried assignments", async () => {
       );
     }),
   );
-  expect(result.coverage).toBe("partial");
   expect(result.passed).toBe(false);
+  expect(result.diagnostics.some((d) => d.code === "FilterInput")).toBe(true);
 });
 it("rejects duplicate named arguments explicitly", async () => {
   for (const source of [
