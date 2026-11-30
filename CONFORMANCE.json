@@ -3084,7 +3084,10 @@
       "status": "deferred"
     },
     "dynamicPartials": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/liquid-tablerow-partials.test.ts"
+      ]
     },
     "jsTruthy": {
       "status": "deferred"
@@ -3630,7 +3633,7 @@
   "api": {
     "parse": "implemented",
     "render": "implemented",
-    "renderStream": "implemented as Effect Stream",
+    "renderStream": "implemented as pull-driven Effect Stream with bounded capture/layout buffering and Web/Node stream adapters",
     "analyze": "implemented with flow-aware analysis, bounded loop fixed-point, control transfers, and explicit built-in tag metadata",
     "analyzeProject": "implemented for bounded render, include, and layout dependencies with flow summaries and cyclic bounds",
     "check": "implemented gradual document checker with Liquid truthiness/equality guards, branch joins, loop widening, and complete built-in filter signatures",
@@ -3638,7 +3641,7 @@
     "typedTemplates": "tagged templates with typed external paths and render context; raw Liquid checked separately",
     "schema": "decoded structural projection; recursive/opaque shapes are partial",
     "customFilters": "Effect registry preserves typed errors and service requirements",
-    "customTags": "deferred",
+    "customTags": "implemented via typed TagRegistry<E, R> with inline/block tags, Effect error/service propagation, and analysis/checker metadata hooks",
     "cache": "implemented as bounded LRU TemplateCache keyed by source, options, and registry revisions",
     "dropInLiquidClass": "out of scope",
     "syncPromiseFacades": "out of scope",

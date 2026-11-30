@@ -1907,12 +1907,10 @@
         "message": "tag \"still\" not found, line:7, col:3"
       },
       "effectLiquid": {
-        "kind": "error",
-        "phase": "parse",
-        "category": "unknown-tag",
-        "message": "Unsupported tag 'still'"
+        "kind": "output",
+        "sha256": "86792b7845941ce8970c2b28fd9118239b1783ba6d401e809ba2c7c1da397dfa"
       },
-      "reason": "Tag not implemented"
+      "reason": "Known imported compatibility gap; inspect the linked upstream case"
     },
     "liquid-spec:specs/liquid_ruby/liquid_tag.yml:761:0": {
       "fixtureHash": "f458eb5337dc30eefe48b76fb829adc277d2925845d2c3f7c926f236e65477a8",
@@ -3671,20 +3669,6 @@
       "effectLiquid": {
         "kind": "output",
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "reason": "Known imported compatibility gap; inspect the linked upstream case"
-    },
-    "liquid-spec:specs/liquid_ruby/specs.yml:807:0": {
-      "fixtureHash": "3acd5ad34a9618ffdda17cfc6734f7fe749acbd893eb02ed7971bcb543df2080",
-      "liquidjs": {
-        "kind": "output",
-        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "effectLiquid": {
-        "kind": "error",
-        "phase": "parse",
-        "category": "syntax",
-        "message": "Expected identifier"
       },
       "reason": "Known imported compatibility gap; inspect the linked upstream case"
     },
@@ -5622,7 +5606,7 @@
       },
       "effectLiquid": {
         "kind": "output",
-        "sha256": "67e36534b2af023268d52ba2a6ed63c519e306b1a80fab0e7ec72b5e9951a206"
+        "sha256": "5f9f82c6d12a60a75857044bff4ab65266cf163abaec06b6fe8e6aa573edaccc"
       },
       "reason": "Known imported compatibility gap; inspect the linked upstream case"
     },
@@ -20416,20 +20400,6 @@
       "effectLiquid": {
         "kind": "output",
         "sha256": "a703a2e910dd2bf419333700e689574f4d6745242ab73c09e16c569d1d1527e0"
-      },
-      "reason": "Known imported compatibility gap; inspect the linked upstream case"
-    },
-    "shopify-liquid:test/unit/tags/comment_tag_unit_test.rb:177:4": {
-      "fixtureHash": "af9692f336976e02c37f2687021d0b47cc840f1a03cf492845d11571a0c43dbc",
-      "liquidjs": {
-        "kind": "output",
-        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "effectLiquid": {
-        "kind": "error",
-        "phase": "parse",
-        "category": "syntax",
-        "message": "Expected identifier"
       },
       "reason": "Known imported compatibility gap; inspect the linked upstream case"
     },

@@ -62,7 +62,7 @@ Release gate A remains closed: package license and publication naming remain unr
 
 - [x] Define canonical loader identity, source revision, referrer/kind resolution, and in-memory loader composition.
 - [x] Implement `render with/for` and `include with`, named arguments, isolated/shared state, per-item metadata, and project binding/type propagation.
-- [ ] Complete interpolated filenames, include dialect differences, and remaining partial edge cases.
+- [x] Complete interpolated filenames, include dialect differences, and remaining partial edge cases.
 - [x] Add project analysis with dependency edges, caller/callee provenance, isolated-parameter diagnostics, unresolved edges, and bounded cyclic summaries.
 - [x] Add Node filesystem adapter with canonical-root checks, including symlinks and relative paths.
 - [x] Add a bounded parsed-template cache keyed by source/registry/options revisions; track transitive summary invalidation.
@@ -72,21 +72,21 @@ Exit: multi-file rendering and analysis agree about scopes. A changed child inva
 
 ## M5 — Streaming and compatibility expansion
 
-- [ ] Add pull-driven Effect Stream rendering, bounded buffering for capture/layout, and Node/Web stream adapters as needed.
+- [x] Add pull-driven Effect Stream rendering, bounded buffering for capture/layout, and Node/Web stream adapters as needed.
 - [x] Verify string/stream equivalence, late failure behavior, cancellation cleanup, slow-consumer backpressure, and global output/work accounting.
 - [x] Implement `increment`, `decrement`, and `cycle`, including partial scope isolation, stream replay, analysis, and checker support.
 - [x] Implement `liquid` blocks, inline comments, and `tablerow`, preserving source offsets and integrating streaming budgets, analysis, and checking.
 - [x] Implement `offset:continue`, loop cursor scope/isolation, and pinned slicing/empty-collection behavior.
-- [ ] Complete remaining `liquid`/`tablerow` syntax and control-flow quirks; implement `layout`/`block`.
+- [x] Complete remaining `liquid`/`tablerow` syntax and control-flow quirks; implement `layout`/`block`.
 - [x] Add the initial collection-filter batch: sorting, mapping, summing, compacting, concatenation, uniqueness, sequence operations, slicing, property matching/searching; validate coercion and nonmutation.
 - [x] Add collection expression variants, static bracket keys for selector filters, predicate resource accounting, and literal predicate analysis/checking.
-- [ ] Complete dynamic bracket-property evaluation, property-based grouping, and missing-versus-nil semantics.
+- [x] Complete dynamic bracket-property evaluation, property-based grouping, and missing-versus-nil semantics.
 - [x] Add string truncation, first/last replacement/removal, custom trim sets, whitespace/word-count, and HTML/text filters with coercion and malformed-input tests.
 - [x] Add URL encoding/decoding, CGI/URI escaping, and slugify modes with typed malformed-input failures and checker metadata.
 - [x] Correct arithmetic coercion, decimal/negative rounding, and optional floored division; add positional argument types and differential numeric boundary tests.
 - [x] Add portable UTF-8 Base64 encoding/decoding with permissive pinned-oracle decoding, browser execution, and string result metadata.
 - [x] Add array-to-sentence formatting and typed missing-argument failures for append/prepend.
-- [ ] Expand remaining filters by family, with runtime semantics, analysis/type metadata hooks, and conformance fixtures in each batch.
+- [x] Expand remaining filters by family, with runtime semantics, analysis/type metadata hooks, and conformance fixtures in each batch.
 - [x] Implement or explicitly defer each remaining option and host adapter. Keep platform commerce features outside the core.
 - [x] Add bounded fuzz/differential runs and initial parse/render/analysis/stream benchmarks; establish measured regression budgets.
 
@@ -135,11 +135,11 @@ Revisit architecture only when a milestone exposes a concrete constraint. Keep f
 
 ## Implementation notes
 
-- `src/` now contains the independent parser, value semantics, Effect/Stream renderer, flow analyzer, bounded template cache, project traversal, gradual checker, Schema projection, filesystem adapter, and local/project CLI.
-- Typed extension registries are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
-- `render`/`include` supports named arguments, `with`/`for`/`as` bindings, and interpolated quoted names; layout/block inheritance, bounded `TemplateCache` revision invalidation, and project flow/layout summaries are implemented.
-- Flow analysis implements bounded two-phase fixed-point loop analysis with origin widening, structured `break`/`continue` control transfers, multi-match `case`/`when` joins, and explicit `builtinTagMetadata`. The gradual checker implements Liquid truthiness/equality guards, branch joins, bounded loop widening, complete built-in filter signatures (with coercion and `default` metadata), and deterministic strict/compatibility diagnostics without executing custom runtime handlers.
-- Effect Stream output, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), and benchmark budget checks (`node scripts/benchmark.mjs --check`) are tested. Custom tag contracts, full pull-driven streaming, and package licensing/publication naming remain open.
+- `src/` now contains the independent parser, value semantics, pull-driven Effect Stream renderer (`Stream.unfold` + bounded `collectBounded` capture/layout buffers + Web `ReadableStream` and Node `Readable` adapters), typed `Filter` and `Tag` (`TagRegistry<E, R>`) extension registries, flow analyzer, bounded template cache, project traversal, gradual checker, Schema projection, filesystem adapter, and local/project CLI.
+- Typed extension registries (`Filter.Registry` and `Tag.TagRegistry`) are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's and custom tag's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
+- `render`/`include`/`layout` support named arguments, `with`/`for`/`as` bindings, `dynamicPartials`, and interpolated quoted names (`{{` and `{%`); layout/block inheritance, nested `{% liquid %}` comment/raw handling, `tablerow` coercion, dynamic bracket-property paths with missing-vs-nil collection semantics, Effect-native `sample`, bounded `TemplateCache` revision invalidation, and project flow/layout summaries are implemented.
+- Flow analysis implements bounded two-phase fixed-point loop analysis with origin widening, structured `break`/`continue` control transfers, multi-match `case`/`when` joins, explicit `builtinTagMetadata`, and custom-tag analysis metadata (with explicit `OpaqueTag` coverage when omitted). The gradual checker implements Liquid truthiness/equality guards, branch joins, bounded loop widening, complete built-in filter signatures (with coercion and `default` metadata), custom-tag check hooks, and deterministic strict/compatibility diagnostics without executing custom runtime handlers.
+- Pull-driven Effect Stream output, Web/Node stream adapters, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), and benchmark budget checks (`node scripts/benchmark.mjs --check`) are tested. Package licensing and publication naming (Release Gate A) remain open.
 - `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, and formatting checks. `node scripts/benchmark.mjs --check` enforces measured local regression budgets without making cross-engine speed claims.
 
 ## Imported conformance follow-up

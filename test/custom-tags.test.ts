@@ -671,5 +671,51 @@ describe("custom tags", () => {
 
       expect(result).toBe("cleaned-up");
     });
+
+    it("enforces maxCaptureBytes inside custom block renderBody without double-counting outputBytes", async () => {
+      const tags = Tag.add(
+        Tag.empty,
+        "box",
+        Tag.block({
+          run: (ctx) => ctx.renderBody(),
+        }),
+      );
+
+      const doc = await Effect.runPromise(
+        Liquid.parse("{% box %}{{ body }}{% endbox %}", { tags }),
+      );
+
+      const ok = await Effect.runPromise(
+        Liquid.render(doc, { body: "123456" }, undefined, tags).pipe(
+          Effect.provide(
+            Layer.merge(
+              TemplateLoader.memory(),
+              Render.layer({ maxCaptureBytes: 6, maxOutputBytes: 6 }),
+            ),
+          ),
+        ),
+      );
+      expect(ok).toBe("123456");
+
+      const failure = await Effect.runPromise(
+        Effect.either(
+          Stream.runCollect(
+            Liquid.renderStream(doc, { body: "1234567" }, undefined, tags).pipe(
+              Stream.provideLayer(
+                Layer.merge(
+                  TemplateLoader.memory(),
+                  Render.layer({ maxCaptureBytes: 6, maxOutputBytes: 100 }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(Either.isLeft(failure)).toBe(true);
+      if (Either.isLeft(failure)) {
+        expect(failure.left._tag).toBe("RenderError");
+        expect((failure.left as { code?: string }).code).toBe("ResourceLimitExceeded");
+      }
+    });
   });
 });
