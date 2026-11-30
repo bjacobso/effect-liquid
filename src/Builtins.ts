@@ -4,7 +4,14 @@ import { filters as collectionFilters } from "./CollectionFilters.js";
 import { filters as cryptoFilters } from "./CryptoFilters.js";
 import { filters as dateFilters } from "./DateFilters.js";
 import type { BuiltinFilterError } from "./Diagnostic.js";
-import type { Filter, FilterCallContext, Registry, Signature } from "./Filter.js";
+import {
+  empty as emptyRegistry,
+  type Filter,
+  type FilterCallContext,
+  merge as mergeRegistry,
+  type PipeableRegistry,
+  type Signature,
+} from "./Filter.js";
 import { filters as mathFilters } from "./MathFilters.js";
 import { filters as stringFilters } from "./StringFilters.js";
 import { filters as urlFilters } from "./UrlFilters.js";
@@ -108,4 +115,6 @@ for (const operation of ["where", "reject", "find", "find_index", "has", "group_
     },
   ]);
 
-export const registry: Registry<BuiltinFilterError> = { filters: new Map(entries) };
+export const registry: PipeableRegistry<BuiltinFilterError> = mergeRegistry(emptyRegistry, {
+  filters: new Map(entries),
+});

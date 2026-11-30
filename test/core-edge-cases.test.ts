@@ -299,6 +299,7 @@ describe("EmbeddedExpression", () => {
         for (const s of expr.segments) spans.push(...collectSpans(s));
         break;
       case "Lookup":
+      case "SelfLookup":
         for (const s of expr.segments) spans.push(...collectSpans(s));
         break;
       case "Range":
@@ -319,10 +320,14 @@ describe("EmbeddedExpression", () => {
     return spans;
   }
 
-  it("rewrites spans across Access, Lookup, Range, Binary, Not, and Filter (including named args)", () => {
+  it("rewrites spans across Access, Lookup, SelfLookup, Range, Binary, Not, and Filter (including named args)", () => {
     const access = embeddedExpression("'hello'[idx]", at);
     expect(access._tag).toBe("Access");
     expect(collectSpans(access)).toEqual([at, at, at]);
+
+    const selfLookup = embeddedExpression("[item.key].title", at);
+    expect(selfLookup._tag).toBe("SelfLookup");
+    expect(collectSpans(selfLookup)).toEqual([at, at, at, at]);
 
     const range = embeddedExpression("(1..limit)", at);
     expect(range._tag).toBe("Range");

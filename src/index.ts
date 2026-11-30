@@ -11,6 +11,7 @@ export * as Liquid from "./Liquid.js";
 export {
   analyze,
   analyzeProject,
+  cacheLayer,
   check,
   checkProject,
   layer,
@@ -22,6 +23,7 @@ export {
   renderStream,
   type TemplateCache,
   type TemplateCacheOptions,
+  TemplateCacheService,
   type TemplateCacheStats,
   toByteReadableStream,
   toByteReadableStreamEffect,

@@ -243,9 +243,11 @@ export {
 } from "./StreamAdapter.js";
 export * as Tag from "./Tag.js";
 export {
+  cacheLayer,
   makeCache,
   type TemplateCache,
   type TemplateCacheOptions,
+  TemplateCacheService,
   type TemplateCacheStats,
 } from "./TemplateLoader.js";
 export { liquid } from "./TypedLiquid.js";

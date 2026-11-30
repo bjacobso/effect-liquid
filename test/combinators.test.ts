@@ -64,6 +64,18 @@ describe("Filter Pipeable & Function.dual combinators", () => {
     expect(combined.filters.has("prefix")).toBe(true);
     expect(combined.filters.has("suffix")).toBe(true);
 
+    // Direct .pipe(...) on Builtins.registry
+    const directFromBuiltins = Builtins.registry.pipe(
+      Filter.add("prefix", {
+        run: (v) => Effect.map(PrefixService, (p) => `${p}${v}`),
+      }),
+      Filter.merge(other),
+    );
+    expect(directFromBuiltins.filters.has("upcase")).toBe(true);
+    expect(directFromBuiltins.filters.has("prefix")).toBe(true);
+    expect(directFromBuiltins.filters.has("suffix")).toBe(true);
+    expect(Builtins.registry.filters.has("prefix")).toBe(false);
+
     const output = await Effect.runPromise(
       Liquid.parse("{{ name | upcase | prefix | suffix }}").pipe(
         Effect.flatMap(Liquid.render({ name: "ada" }, combined)),
@@ -302,9 +314,14 @@ describe("Effect-style root barrel (src/index.ts)", () => {
       expect(typeof ns, `namespace ${name}`).toBe("object");
     }
 
+    // TemplateCacheService and cacheLayer are accessible via TemplateLoader, Liquid, and root barrel
+    expect(Root.TemplateCacheService).toBe(Root.TemplateLoader.TemplateCacheService);
+    expect(Root.cacheLayer).toBe(Root.TemplateLoader.cacheLayer);
+    expect(Root.Liquid.TemplateCacheService).toBe(Root.TemplateLoader.TemplateCacheService);
+    expect(Root.Liquid.cacheLayer).toBe(Root.TemplateLoader.cacheLayer);
+
     // End-to-end pipeline using only root barrel imports
-    const filters = Root.Filter.empty.pipe(
-      Root.Filter.merge(Root.Builtins.registry),
+    const filters = Root.Builtins.registry.pipe(
       Root.Filter.add("bang", {
         run: (v) => Effect.succeed(`${v}!`),
         signature: { input: "any", output: "string", minArgs: 0, maxArgs: 0 },
