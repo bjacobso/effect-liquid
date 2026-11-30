@@ -23,6 +23,7 @@ const runCli = (args: readonly string[], input?: string) =>
       });
       child.on("error", reject);
       child.on("close", (status) => resolve({ status, stdout, stderr }));
+      child.stdin.on("error", () => {});
       if (input !== undefined) child.stdin.write(input);
       child.stdin.end();
     },
@@ -229,6 +230,106 @@ describe("CLI local and project modes", () => {
 
       expect(badRoot.status).toBe(1);
       expect(JSON.parse(badRoot.stdout).error._tag).toBe("LoadError");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("reports typed CLI errors for missing/invalid contracts, invalid JSON, read errors, duplicate flags, and stdin overflow", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "effect-liquid-cli-errors-"));
+    try {
+      const templatePath = join(dir, "ok.liquid");
+      const malformedJsonPath = join(dir, "malformed.json");
+      const malformedContractPath = join(dir, "not-a-type.json");
+      const missingTemplatePath = join(dir, "missing.liquid");
+      const missingContextPath = join(dir, "missing-context.json");
+      const missingContractPath = join(dir, "missing-contract.json");
+      await Promise.all([
+        writeFile(templatePath, "{{ user.name }}"),
+        writeFile(malformedJsonPath, "{not valid json"),
+        writeFile(malformedContractPath, JSON.stringify({ _tag: "NotAType", nope: true })),
+      ]);
+
+      const [
+        dupRoot,
+        dupContext,
+        missingContract,
+        invalidContract,
+        badContextJson,
+        badContractJson,
+        missingTemplate,
+        missingContext,
+        missingContractFile,
+        stdinTooLarge,
+      ] = await Promise.all([
+        runCli(["analyze", "-", "--root", dir, "--root", dir]),
+        runCli(["render", "-", "--context", malformedJsonPath, "--context", malformedJsonPath]),
+        runCli(["check", templatePath]),
+        runCli(["check", templatePath, "--contract", malformedContractPath]),
+        runCli(["render", templatePath, "--context", malformedJsonPath]),
+        runCli(["check", templatePath, "--contract", malformedJsonPath]),
+        runCli(["parse", missingTemplatePath]),
+        runCli(["render", templatePath, "--context", missingContextPath]),
+        runCli(["check", templatePath, "--contract", missingContractPath]),
+        runCli(["parse", "-"], "a".repeat(1_000_001)),
+      ]);
+
+      expect(dupRoot.status).toBe(2);
+      expect(dupRoot.stderr).toContain("Usage:");
+
+      expect(dupContext.status).toBe(2);
+      expect(dupContext.stderr).toContain("Usage:");
+
+      expect(missingContract.status).toBe(1);
+      expect(JSON.parse(missingContract.stdout).error).toMatchObject({
+        _tag: "CliContractError",
+        code: "MissingContract",
+        message: "check requires --contract",
+      });
+
+      expect(invalidContract.status).toBe(1);
+      expect(JSON.parse(invalidContract.stdout).error).toMatchObject({
+        _tag: "CliContractError",
+        code: "InvalidContract",
+      });
+
+      expect(badContextJson.status).toBe(1);
+      expect(JSON.parse(badContextJson.stdout).error).toMatchObject({
+        _tag: "CliJsonError",
+        code: "InvalidJSON",
+      });
+
+      expect(badContractJson.status).toBe(1);
+      expect(JSON.parse(badContractJson.stdout).error).toMatchObject({
+        _tag: "CliJsonError",
+        code: "InvalidJSON",
+      });
+
+      expect(missingTemplate.status).toBe(1);
+      expect(JSON.parse(missingTemplate.stdout).error).toMatchObject({
+        _tag: "CliReadError",
+        code: "ReadError",
+      });
+
+      expect(missingContext.status).toBe(1);
+      expect(JSON.parse(missingContext.stdout).error).toMatchObject({
+        _tag: "CliReadError",
+        code: "ReadError",
+      });
+
+      expect(missingContractFile.status).toBe(1);
+      expect(JSON.parse(missingContractFile.stdout).error).toMatchObject({
+        _tag: "CliReadError",
+        code: "ReadError",
+      });
+
+      expect(stdinTooLarge.status).toBe(1);
+      const overflowErr = JSON.parse(stdinTooLarge.stdout).error;
+      expect(overflowErr).toMatchObject({
+        _tag: "CliReadError",
+        code: "ReadError",
+      });
+      expect(overflowErr.message).toContain("Source length limit exceeded");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
