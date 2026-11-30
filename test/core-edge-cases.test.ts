@@ -134,17 +134,22 @@ describe("Value.normalize", () => {
       value = 1;
     }
     await expectRenderError(new Widget(), "InvalidContext", "Expected plain record");
-    await expectRenderError(new Date(), "InvalidContext", "Expected plain record");
     await expectRenderError(new Map(), "InvalidContext", "Expected plain record");
+    await expectRenderError(new Set(), "InvalidContext", "Expected plain record");
     await expectRenderError(
       Object.create({ inherited: true }),
       "InvalidContext",
       "Expected plain record",
     );
 
-    const nullProto = Object.assign(Object.create(null), { ok: true, undef: undefined });
+    const nullProto = Object.assign(Object.create(null), {
+      ok: true,
+      nil: null,
+      undef: undefined,
+    });
     const normalized = await Effect.runPromise(Value.normalize(nullProto, at));
-    expect(normalized).toEqual({ ok: true, undef: null });
+    expect(normalized).toEqual({ ok: true, nil: null });
+    expect("undef" in (normalized as Record<string, unknown>)).toBe(false);
   });
 
   it("rejects getter and setter accessors on objects and arrays", async () => {

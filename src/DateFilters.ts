@@ -1,7 +1,7 @@
 import { Clock, Effect, FiberRef } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { Filter, Signature } from "./Filter.js";
-import { stringify, type Value } from "./Value.js";
+import { isDate, stringify, type Value } from "./Value.js";
 
 export interface DateOptions {
   readonly dateFormat?: string;
@@ -89,7 +89,11 @@ function resolveDate(
   let offset: number;
   let timezoneName: string;
 
-  if (typeof value === "number") {
+  if (isDate(value)) {
+    if (Number.isNaN(value.getTime())) return undefined;
+    instant = value;
+    ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
+  } else if (typeof value === "number") {
     instant = new Date(value * 1000);
     if (Number.isNaN(instant.getTime())) return undefined;
     ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
