@@ -80,6 +80,10 @@
       "types": "./dist/StreamAdapter.d.ts",
       "import": "./dist/StreamAdapter.js"
     },
+    "./Tag": {
+      "types": "./dist/Tag.d.ts",
+      "import": "./dist/Tag.js"
+    },
     "./TemplateLoader": {
       "types": "./dist/TemplateLoader.d.ts",
       "import": "./dist/TemplateLoader.js"

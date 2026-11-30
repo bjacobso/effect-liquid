@@ -1,4 +1,5 @@
 import type { Node } from "./Ast.js";
+import type { AnyTagRegistry } from "./Tag.js";
 
 /** Shared environment boundaries: assignments target the template frame; loop names shadow it. */
 export interface Flow<T> {
@@ -6,6 +7,7 @@ export interface Flow<T> {
   readonly locals: Map<string, T>;
 }
 
+export type BuiltinTagKind = Exclude<Node["_tag"], "CustomTag">;
 export type TagKind = Node["_tag"];
 
 export interface TagMetadata {
@@ -18,7 +20,7 @@ export interface TagMetadata {
   readonly writesAfterBody?: boolean;
 }
 
-export const builtinTagMetadata: Readonly<Record<TagKind, TagMetadata>> = {
+export const builtinTagMetadata: Readonly<Record<BuiltinTagKind, TagMetadata>> = {
   Text: {
     tag: "Text",
     scope: "none",
@@ -129,8 +131,29 @@ export const builtinTagMetadata: Readonly<Record<TagKind, TagMetadata>> = {
   },
 };
 
-export const tagMetadata = (node: { readonly _tag: string }): TagMetadata | undefined =>
-  Object.getOwnPropertyDescriptor(builtinTagMetadata, node._tag)?.value as TagMetadata | undefined;
+export const tagMetadata = (
+  node: { readonly _tag: string; readonly name?: string },
+  tags?: AnyTagRegistry,
+): TagMetadata | undefined => {
+  if (node._tag === "CustomTag" && typeof node.name === "string") {
+    const custom = tags?.tags.get(node.name)?.metadata;
+    if (!custom) return undefined;
+    return {
+      tag: "CustomTag",
+      scope: custom.scope,
+      controlFlow: custom.controlFlow ?? "sequential",
+      bindings: custom.bindings ?? [],
+      restoresShadowedLocals: custom.restoresShadowedLocals ?? custom.scope === "local",
+      ...(custom.readsBeforeWrite !== undefined
+        ? { readsBeforeWrite: custom.readsBeforeWrite }
+        : {}),
+      ...(custom.writesAfterBody !== undefined ? { writesAfterBody: custom.writesAfterBody } : {}),
+    };
+  }
+  return Object.getOwnPropertyDescriptor(builtinTagMetadata, node._tag)?.value as
+    | TagMetadata
+    | undefined;
+};
 
 export const make = <T>(): Flow<T> => ({ values: new Map(), locals: new Map() });
 export const fork = <T>(flow: Flow<T>): Flow<T> => ({

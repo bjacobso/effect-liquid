@@ -8,12 +8,14 @@ import {
   type LoadError,
   ParseError,
   RenderError,
+  TagFailure,
 } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
 import type { DelimiterOptions, WhitespaceOptions } from "./Lexer.js";
 import { parse } from "./Parser.js";
 import type { Span } from "./Source.js";
+import { empty as emptyTags, parseTagArgs, type TagRegistry } from "./Tag.js";
 import { TemplateLoader } from "./TemplateLoader.js";
 import {
   blank,
@@ -95,7 +97,27 @@ interface State {
   layoutBlocks: Map<string, readonly Node[]>;
   config: Config;
 }
-type Failure<E> = RenderError | ParseError | LoadError | FilterFailure<E | BuiltinFilterError>;
+type Failure<EF, ET = never> =
+  | RenderError
+  | ParseError
+  | LoadError
+  | FilterFailure<EF | BuiltinFilterError>
+  | TagFailure<ET>;
+
+class InternalTagEvalFailure {
+  readonly _tag = "InternalTagEvalFailure";
+  constructor(readonly error: unknown) {}
+}
+
+function snapshotScope(state: State): Record<string, Value> {
+  const out: Record<string, Value> = Object.create(null);
+  for (const frame of state.scopes) {
+    for (const key of Object.keys(frame)) {
+      out[key] = frame[key]!;
+    }
+  }
+  return out;
+}
 function tick(state: State, at: Span): Effect.Effect<void, RenderError> {
   if (++state.steps > state.config.maxSteps)
     return Effect.fail(
@@ -443,12 +465,12 @@ function utf8ByteLength(text: string): number {
   }
   return bytes;
 }
-function collectBounded<E, R>(
-  stream: Stream.Stream<string, Failure<E>, R | TemplateLoader>,
+function collectBounded<EF, RF, ET, RT>(
+  stream: Stream.Stream<string, Failure<EF, ET>, RF | RT | TemplateLoader>,
   state: State,
   span: Span,
   kind: "capture" | "layout",
-): Effect.Effect<string, Failure<E>, R | TemplateLoader> {
+): Effect.Effect<string, Failure<EF, ET>, RF | RT | TemplateLoader> {
   const maxBytes = state.config.maxCaptureBytes ?? state.config.maxOutputBytes;
   return Effect.suspend(() => {
     const parts: string[] = [];
@@ -482,12 +504,13 @@ function collectBounded<E, R>(
     );
   });
 }
-function resolveTemplateName<E, R>(
+function resolveTemplateName<EF, RF, ET, RT>(
   template: Expression,
   state: State,
-  registry: Registry<E, R>,
+  registry: Registry<EF, RF>,
+  tags: TagRegistry<ET, RT>,
   span: Span,
-): Effect.Effect<string, Failure<E>, R | TemplateLoader> {
+): Effect.Effect<string, Failure<EF, ET>, RF | RT | TemplateLoader> {
   return Effect.gen(function* () {
     if (!state.config.dynamicPartials) {
       if (template._tag === "Literal") return stringify(template.value);
@@ -513,18 +536,25 @@ function resolveTemplateName<E, R>(
         ...state.whitespace,
         ...state.delimiters,
         groupedExpressions: state.groupedExpressions,
+        tags,
       });
-      name = yield* collectBounded(nodes(nameDocument.body, state, registry), state, span, "capture");
+      name = yield* collectBounded(
+        nodes(nameDocument.body, state, registry, tags),
+        state,
+        span,
+        "capture",
+      );
     }
     return name;
   });
 }
-function nodes<E, R>(
+function nodes<EF, RF, ET, RT>(
   body: readonly Node[],
   state: State,
-  registry: Registry<E, R>,
+  registry: Registry<EF, RF>,
+  tags: TagRegistry<ET, RT>,
   allowInterruptedFirst = false,
-): Stream.Stream<string, Failure<E>, R | TemplateLoader> {
+): Stream.Stream<string, Failure<EF, ET>, RF | RT | TemplateLoader> {
   return Stream.unfold(0, (index) =>
     index < body.length ? Option.some([index, index + 1] as const) : Option.none(),
   ).pipe(
@@ -601,7 +631,7 @@ function nodes<E, R>(
                     return Stream.empty;
                   case "Capture": {
                     const value = yield* collectBounded(
-                      nodes(node.body, state, registry),
+                      nodes(node.body, state, registry, tags),
                       state,
                       node.span,
                       "capture",
@@ -624,8 +654,8 @@ function nodes<E, R>(
                             : ev(branch.condition),
                         )
                       )
-                        return nodes(branch.body, state, registry);
-                    return nodes(node.otherwise, state, registry);
+                        return nodes(branch.body, state, registry, tags);
+                    return nodes(node.otherwise, state, registry, tags);
                   }
                   case "Case": {
                     const value =
@@ -649,7 +679,7 @@ function nodes<E, R>(
                                   : equal(value, yield* ev(test));
                               if (matched) {
                                 branchHit = true;
-                                return nodes(branch.body, state, registry);
+                                return nodes(branch.body, state, registry, tags);
                               }
                             }
                             return Stream.empty;
@@ -660,7 +690,7 @@ function nodes<E, R>(
                     return Stream.concat(
                       branches,
                       Stream.suspend(() =>
-                        branchHit ? Stream.empty : nodes(node.otherwise, state, registry),
+                        branchHit ? Stream.empty : nodes(node.otherwise, state, registry, tags),
                       ),
                     );
                   }
@@ -669,7 +699,7 @@ function nodes<E, R>(
                     const collection = yield* ev(node.collection);
                     let values = enumerable(collection);
                     if (node._tag === "For" && !values.length)
-                      return nodes(node.otherwise, state, registry);
+                      return nodes(node.otherwise, state, registry, tags);
                     const rawOffset =
                       node._tag === "For" && node.offsetContinue
                         ? (state.continuations.get(node.key) ?? 0)
@@ -757,6 +787,7 @@ function nodes<E, R>(
                               node.body,
                               state,
                               registry,
+                              tags,
                               node._tag === "TableRow",
                             );
                             if (node._tag === "TableRow") {
@@ -786,15 +817,15 @@ function nodes<E, R>(
                       return Stream.empty;
                     }
                     const override = state.layoutBlocks.get(node.name);
-                    if (!override) return nodes(node.body, state, registry);
+                    if (!override) return nodes(node.body, state, registry, tags);
                     const parent = yield* collectBounded(
-                      nodes(node.body, state, registry),
+                      nodes(node.body, state, registry, tags),
                       state,
                       node.span,
                       "layout",
                     );
                     state.scopes.push({ block: { super: parent } });
-                    return nodes(override, state, registry).pipe(
+                    return nodes(override, state, registry, tags).pipe(
                       Stream.ensuring(
                         Effect.sync(() => {
                           state.scopes.pop();
@@ -803,7 +834,7 @@ function nodes<E, R>(
                     );
                   }
                   case "Layout": {
-                    if (!node.template) return nodes(node.body, state, registry);
+                    if (!node.template) return nodes(node.body, state, registry, tags);
                     if (state.depth >= state.config.maxDepth)
                       return Stream.fail(
                         new RenderError({
@@ -816,6 +847,7 @@ function nodes<E, R>(
                       node.template,
                       state,
                       registry,
+                      tags,
                       node.span,
                     );
                     const previousStore = state.layoutStore;
@@ -823,7 +855,7 @@ function nodes<E, R>(
                     state.layoutStore = true;
                     state.layoutBlocks = new Map();
                     const html = yield* collectBounded(
-                      nodes(node.body, state, registry),
+                      nodes(node.body, state, registry, tags),
                       state,
                       node.span,
                       "layout",
@@ -853,10 +885,11 @@ function nodes<E, R>(
                       ...state.whitespace,
                       ...state.delimiters,
                       groupedExpressions: state.groupedExpressions,
+                      tags,
                     });
                     state.scopes.push(args);
                     state.depth++;
-                    return nodes(document.body, state, registry).pipe(
+                    return nodes(document.body, state, registry, tags).pipe(
                       Stream.ensuring(
                         Effect.sync(() => {
                           state.scopes.pop();
@@ -880,6 +913,7 @@ function nodes<E, R>(
                       node.template,
                       state,
                       registry,
+                      tags,
                       node.span,
                     );
                     const args: Record<string, Value> = Object.create(null);
@@ -906,6 +940,7 @@ function nodes<E, R>(
                       ...state.whitespace,
                       ...state.delimiters,
                       groupedExpressions: state.groupedExpressions,
+                      tags,
                     });
                     const old = state.scopes;
                     const oldCycles = state.cycles;
@@ -945,7 +980,7 @@ function nodes<E, R>(
                             if (node.mode === "render")
                               args.forloop = loopInfo(index, items.length);
                           }
-                          return nodes(document.body, state, registry);
+                          return nodes(document.body, state, registry, tags);
                         }),
                       ),
                       Stream.ensuring(
@@ -959,6 +994,122 @@ function nodes<E, R>(
                       ),
                     );
                   }
+                  case "CustomTag": {
+                    const tag = tags.tags.get(node.name);
+                    if (!tag)
+                      return Stream.fail(
+                        new RenderError({
+                          code: "UnknownTag",
+                          message: `Unknown tag: ${node.name}`,
+                          span: node.span,
+                        }),
+                      );
+                    if (tag.kind !== node.kind)
+                      return Stream.fail(
+                        new RenderError({
+                          code: "InvalidOperation",
+                          message: `Tag '${node.name}' expected ${tag.kind} syntax`,
+                          span: node.span,
+                        }),
+                      );
+                    const parsed = tag.rawArgsOnly
+                      ? undefined
+                      : parseTagArgs(node.rawArgs, node.argsSpan, state.groupedExpressions);
+                    const args: Value[] = [];
+                    const named: Record<string, Value> = Object.create(null);
+                    if (parsed) {
+                      for (const expr of parsed.positional) {
+                        args.push((yield* ev(expr)) ?? null);
+                      }
+                      for (const [key, expr] of Object.entries(parsed.named)) {
+                        named[key] = (yield* ev(expr)) ?? null;
+                      }
+                    }
+                    const capturedContext = yield* Effect.context<RF | RT | TemplateLoader>();
+                    const evaluateExpr = (
+                      expr: string | Expression,
+                    ): Effect.Effect<Value | undefined> =>
+                      Effect.suspend(() => {
+                        let astExpr: Expression;
+                        if (typeof expr === "string") {
+                          try {
+                            astExpr = embeddedExpression(
+                              expr,
+                              node.argsSpan,
+                              state.groupedExpressions,
+                            );
+                          } catch (error) {
+                            if (error instanceof ParseError) {
+                              return Effect.die(new InternalTagEvalFailure(error));
+                            }
+                            throw error;
+                          }
+                        } else {
+                          astExpr = expr;
+                        }
+                        return evaluate(astExpr, state, registry).pipe(
+                          Effect.provide(capturedContext),
+                          Effect.catchAll((error) => Effect.die(new InternalTagEvalFailure(error))),
+                        );
+                      });
+                    const baseCtx = {
+                      name: node.name,
+                      rawArgs: node.rawArgs,
+                      args,
+                      named,
+                      span: node.span,
+                      argsSpan: node.argsSpan,
+                      scope: snapshotScope(state),
+                      get: (key: string) => get(state, key),
+                      set: (key: string, value: Value) => {
+                        state.scopes[2]![key] = value;
+                      },
+                      evaluate: evaluateExpr,
+                      config: state.config,
+                    };
+                    const runEffect =
+                      tag.kind === "inline"
+                        ? tag.run({ ...baseCtx, kind: "inline" })
+                        : tag.run({
+                            ...baseCtx,
+                            kind: "block",
+                            body: node.body ?? [],
+                            renderBody: (locals?: Readonly<Record<string, Value>>) =>
+                              Effect.suspend(() => {
+                                if (locals) state.scopes.push({ ...locals });
+                                return collectBounded(
+                                  nodes(node.body ?? [], state, registry, tags),
+                                  state,
+                                  node.span,
+                                  "capture",
+                                ).pipe(
+                                  Effect.provide(capturedContext),
+                                  Effect.catchAll((error) =>
+                                    Effect.die(new InternalTagEvalFailure(error)),
+                                  ),
+                                  Effect.ensuring(
+                                    Effect.sync(() => {
+                                      if (locals) state.scopes.pop();
+                                    }),
+                                  ),
+                                );
+                              }),
+                          });
+                    const result = yield* runEffect.pipe(
+                      Effect.mapError(
+                        (cause) => new TagFailure({ name: node.name, cause, span: node.span }),
+                      ),
+                      Effect.catchSomeDefect((defect) =>
+                        defect instanceof InternalTagEvalFailure
+                          ? Option.some(Effect.fail(defect.error as Failure<EF, ET>))
+                          : Option.none(),
+                      ),
+                    );
+                    if (typeof result === "string" && result.length > 0) {
+                      return output(result);
+                    }
+                    return Stream.empty;
+                  }
                 }
               }),
             ),
@@ -970,16 +1121,29 @@ export function renderStream(
   document: Document,
   context?: unknown,
 ): Stream.Stream<string, Failure<never>, RenderConfig | TemplateLoader>;
-export function renderStream<E, R>(
+export function renderStream<EF, RF>(
   document: Document,
   context: unknown,
-  registry: Registry<E, R>,
-): Stream.Stream<string, Failure<E>, R | RenderConfig | TemplateLoader>;
-export function renderStream<E = never, R = never>(
+  registry: Registry<EF, RF>,
+): Stream.Stream<string, Failure<EF>, RF | RenderConfig | TemplateLoader>;
+export function renderStream<ET, RT>(
+  document: Document,
+  context: unknown,
+  registry: undefined,
+  tags: TagRegistry<ET, RT>,
+): Stream.Stream<string, Failure<never, ET>, RT | RenderConfig | TemplateLoader>;
+export function renderStream<EF, RF, ET, RT>(
+  document: Document,
+  context: unknown,
+  registry: Registry<EF, RF>,
+  tags: TagRegistry<ET, RT>,
+): Stream.Stream<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader>;
+export function renderStream<EF = never, RF = never, ET = never, RT = never>(
   document: Document,
   context: unknown = {},
-  registry: Registry<E | BuiltinFilterError, R> = builtins,
-): Stream.Stream<string, Failure<E>, R | RenderConfig | TemplateLoader> {
+  registry: Registry<EF | BuiltinFilterError, RF> = builtins,
+  tags: TagRegistry<ET, RT> = emptyTags as TagRegistry<ET, RT>,
+): Stream.Stream<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader> {
   return Stream.unwrap(
     Effect.gen(function* () {
       const config = yield* RenderConfig;
@@ -1082,7 +1246,7 @@ export function renderStream<E = never, R = never>(
         delimiters: document.delimiters ?? {},
         config,
       };
-      return nodes(document.body, state, registry);
+      return nodes(document.body, state, registry, tags);
     }),
   );
 }
@@ -1090,17 +1254,30 @@ export function render(
   document: Document,
   context?: unknown,
 ): Effect.Effect<string, Failure<never>, RenderConfig | TemplateLoader>;
-export function render<E, R>(
+export function render<EF, RF>(
   document: Document,
   context: unknown,
-  registry: Registry<E, R>,
-): Effect.Effect<string, Failure<E>, R | RenderConfig | TemplateLoader>;
-export function render<E = never, R = never>(
+  registry: Registry<EF, RF>,
+): Effect.Effect<string, Failure<EF>, RF | RenderConfig | TemplateLoader>;
+export function render<ET, RT>(
+  document: Document,
+  context: unknown,
+  registry: undefined,
+  tags: TagRegistry<ET, RT>,
+): Effect.Effect<string, Failure<never, ET>, RT | RenderConfig | TemplateLoader>;
+export function render<EF, RF, ET, RT>(
+  document: Document,
+  context: unknown,
+  registry: Registry<EF, RF>,
+  tags: TagRegistry<ET, RT>,
+): Effect.Effect<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader>;
+export function render<EF = never, RF = never, ET = never, RT = never>(
   document: Document,
   context: unknown = {},
-  registry: Registry<E | BuiltinFilterError, R> = builtins,
-) {
-  return Stream.runFold(renderStream(document, context, registry), "", (a, b) => a + b).pipe(
+  registry: Registry<EF | BuiltinFilterError, RF> = builtins,
+  tags: TagRegistry<ET, RT> = emptyTags as TagRegistry<ET, RT>,
+): Effect.Effect<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader> {
+  return Stream.runFold(renderStream(document, context, registry, tags), "", (a, b) => a + b).pipe(
     Effect.withSpan("liquid.render"),
   );
 }

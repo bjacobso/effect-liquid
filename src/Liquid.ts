@@ -15,6 +15,7 @@ export {
   toReadableStream,
   toReadableStreamEffect,
 } from "./StreamAdapter.js";
+export * as Tag from "./Tag.js";
 export {
   makeCache,
   type TemplateCache,

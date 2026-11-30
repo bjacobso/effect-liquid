@@ -8,6 +8,7 @@ import { ParseError } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
 import type { Span } from "./Source.js";
+import { type AnyTagRegistry, parseTagArgs } from "./Tag.js";
 import * as T from "./Type.js";
 
 const MAX_LOOP_ITERATIONS = 4;
@@ -27,6 +28,7 @@ export const check = <E = never, R = never>(
   contract: T.Type,
   options: CheckOptions = {},
   registry: Registry<E | BuiltinFilterError, R> = builtins,
+  tags?: AnyTagRegistry,
 ): Effect.Effect<CheckResult> =>
   Effect.sync((): CheckResult => {
     const expressionTypes: Record<string, T.Type> = Object.create(null);
@@ -838,6 +840,76 @@ export const check = <E = never, R = never>(
             if (n.for) infer(n.for.value, env);
             unknown("Partial contract has not been checked", n.span);
             break;
+          case "CustomTag": {
+            const custom = tags?.tags.get(n.name);
+            if (!custom?.check) {
+              unknown(`Custom tag '${n.name}' has no type checker`, n.span);
+              break;
+            }
+            const parsedArgs = custom.rawArgsOnly
+              ? undefined
+              : parseTagArgs(n.rawArgs, n.argsSpan, document.groupedExpressions);
+            const argList = parsedArgs?.positional ?? [];
+            const namedArgs: Readonly<Record<string, Expression>> =
+              parsedArgs?.named ?? Object.create(null);
+            let bodyChecked = false;
+            const checkBody = (locals?: Readonly<Record<string, T.Type>>) => {
+              if (!n.body) return;
+              bodyChecked = true;
+              const useLocal = custom.metadata?.scope === "local" || locals !== undefined;
+              const bodyEnv = useLocal ? Binding.fork(env) : env;
+              if (locals) {
+                for (const [k, t] of Object.entries(locals)) {
+                  bodyEnv.locals.set(k, t);
+                  invalidate(bodyEnv, k);
+                }
+              }
+              body(n.body, bodyEnv);
+              if (useLocal) {
+                for (const [k, v] of bodyEnv.values) {
+                  if (!T.equals(v, env.values.get(k))) invalidate(env, k);
+                  env.values.set(k, v);
+                }
+              }
+            };
+            custom.check({
+              node: n,
+              args: argList,
+              named: namedArgs,
+              mode: strict ? "strict" : "compatibility",
+              infer: (expr, guard = false) => {
+                if (typeof expr === "string") {
+                  try {
+                    return infer(
+                      embeddedExpression(expr, n.argsSpan, document.groupedExpressions),
+                      env,
+                      guard,
+                    );
+                  } catch (error) {
+                    if (!(error instanceof ParseError)) throw error;
+                    return unknown(`Invalid custom tag expression: ${error.message}`, n.argsSpan);
+                  }
+                }
+                return infer(expr, env, guard);
+              },
+              lookup: (name) =>
+                env.locals.get(`@${name}`) ?? Binding.read(env, name) ?? contractRoot(name),
+              set: (name, type) => {
+                env.values.set(name, type);
+                invalidate(env, name);
+              },
+              checkBody,
+              report: (code, message, at = n.span, severity = "error") =>
+                report(code, message, at, severity),
+              markUnknown: (reason, at = n.span) => {
+                unknown(reason, at);
+              },
+            });
+            if (n.body && !bodyChecked) {
+              checkBody();
+            }
+            break;
+          }
         }
     };
     body(document.body, Binding.make());

@@ -7,6 +7,7 @@ import { type BuiltinFilterError, ParseError } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
 import type { Span } from "./Source.js";
+import { type AnyTagRegistry, parseTagArgs } from "./Tag.js";
 export interface Declaration {
   readonly id: string;
   readonly name: string;
@@ -109,9 +110,10 @@ export function path(e: Expression): string {
   }
 }
 const unique = <T>(values: readonly T[]) => [...new Set(values)];
-export const analyze = <E, R>(
+export const analyze = <E = never, R = never>(
   document: Document,
   registry: Registry<E | BuiltinFilterError, R> = builtins,
+  tags?: AnyTagRegistry,
 ): Effect.Effect<Analysis> =>
   Effect.sync((): Analysis => {
     const occurrences: Occurrence[] = [];
@@ -149,10 +151,11 @@ export const analyze = <E, R>(
         byKind = new Map();
         declIds.set(owner, byKind);
       }
-      let id = byKind.get(kind);
+      const declKey = `${kind}:${name}`;
+      let id = byKind.get(declKey);
       if (!id) {
         id = `${document.source.id}:binding:${nextBindingId++}`;
-        byKind.set(kind, id);
+        byKind.set(declKey, id);
       }
       if (recording && !recordedDecls.has(id)) {
         recordedDecls.add(id);
@@ -295,7 +298,142 @@ export const analyze = <E, R>(
           budgetExceeded = true;
           return { normal: current, breaks, continues };
         }
-        const meta = Binding.tagMetadata(n);
+        if (n._tag === "CustomTag") {
+          const custom = tags?.tags.get(n.name);
+          const customMeta = custom?.metadata;
+          const customAnalyze = custom?.analyze;
+          if (!customMeta && !customAnalyze) {
+            if (recording) {
+              diagnostics.push({
+                code: "OpaqueTag",
+                severity: "warning",
+                message: `Opaque tag '${n.name}' has no analysis metadata`,
+                span: n.span,
+              });
+              reasons.push(`Opaque tag without analysis metadata at ${n.span.start}`);
+            }
+            continue;
+          }
+          const parsedArgs = custom?.rawArgsOnly
+            ? undefined
+            : parseTagArgs(n.rawArgs, n.argsSpan, document.groupedExpressions);
+          const argList = parsedArgs?.positional ?? [];
+          const namedArgs: Readonly<Record<string, Expression>> =
+            parsedArgs?.named ?? Object.create(null);
+          if (customAnalyze) {
+            const activeEnv = current;
+            const localBindings: {
+              name: string;
+              kind: Declaration["kind"];
+              origins: string[];
+            }[] = [];
+            let bodyAnalyzed = false;
+            const readExpr = (expr: string | Expression) => {
+              if (typeof expr === "string") {
+                try {
+                  expression(
+                    embeddedExpression(expr, n.argsSpan, document.groupedExpressions),
+                    activeEnv,
+                    control,
+                    recording,
+                  );
+                } catch (error) {
+                  if (!(error instanceof ParseError)) throw error;
+                  if (recording)
+                    reasons.push(
+                      `Invalid custom tag expression at ${n.span.start}: ${error.message}`,
+                    );
+                }
+              } else {
+                expression(expr, activeEnv, control, recording);
+              }
+            };
+            const analyzeBody = (locals?: Readonly<Record<string, readonly string[]>>) => {
+              if (!n.body) return;
+              bodyAnalyzed = true;
+              const useLocal =
+                customMeta?.scope === "local" || locals !== undefined || localBindings.length > 0;
+              const bodyEnv = useLocal ? Binding.fork(activeEnv) : activeEnv;
+              for (const b of localBindings) {
+                bodyEnv.locals.set(
+                  b.name,
+                  declare(n, b.name, b.kind, n.span, b.origins, recording),
+                );
+              }
+              if (locals) {
+                for (const [k, origins] of Object.entries(locals)) {
+                  bodyEnv.locals.set(k, declare(n, k, "loop", n.span, [...origins], recording));
+                }
+              }
+              const res = body(
+                n.body,
+                bodyEnv,
+                [...control, `tag:${n.name}:${n.span.start}`],
+                recording,
+              );
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+              if (useLocal) {
+                if (res.normal) {
+                  for (const [k, v] of res.normal.values) activeEnv.values.set(k, v);
+                } else {
+                  current = undefined;
+                }
+              } else {
+                current = res.normal;
+              }
+            };
+            customAnalyze({
+              node: n,
+              args: argList,
+              named: namedArgs,
+              read: readExpr,
+              write: (name, kind = "assign", origins = []) => {
+                activeEnv.values.set(name, declare(n, name, kind, n.span, [...origins], recording));
+              },
+              writeLocal: (name, kind = "loop", origins = []) => {
+                localBindings.push({ name, kind, origins: [...origins] });
+              },
+              analyzeBody,
+              reportDiagnostic: (d) => {
+                if (recording) diagnostics.push(d);
+              },
+              addCoverageReason: (r) => {
+                if (recording) reasons.push(r);
+              },
+            });
+            if (n.body && !bodyAnalyzed) {
+              analyzeBody();
+            }
+          } else {
+            for (const arg of argList) expression(arg, current, control, recording);
+            for (const arg of Object.values(namedArgs))
+              expression(arg, current, control, recording);
+            if (n.body) {
+              const useLocal = customMeta?.scope === "local";
+              const bodyEnv = useLocal ? Binding.fork(current) : current;
+              const res = body(
+                n.body,
+                bodyEnv,
+                [...control, `tag:${n.name}:${n.span.start}`],
+                recording,
+              );
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+              if (useLocal) {
+                if (res.normal) {
+                  for (const [k, v] of res.normal.values) current.values.set(k, v);
+                } else {
+                  current = undefined;
+                }
+              } else {
+                current = res.normal;
+              }
+            }
+          }
+          continue;
+        }
+        const meta = Binding.tagMetadata(n, tags);
         if (!meta) {
           if (recording) {
             const unknownNode = n as { readonly _tag: string; readonly span: Span };

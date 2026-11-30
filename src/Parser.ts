@@ -2,8 +2,19 @@ import { Effect } from "effect";
 import type { Document, Expression, Node, PartialBinding } from "./Ast.js";
 import { ParseError } from "./Diagnostic.js";
 import { Expressions } from "./ExpressionParser.js";
-import { delimiterKeys, lex, type ParseOptions, type Token, whitespaceKeys } from "./Lexer.js";
+import {
+  delimiterKeys,
+  type ParseOptions as LexerParseOptions,
+  lex,
+  type Token,
+  whitespaceKeys,
+} from "./Lexer.js";
 import { make, type Source, span } from "./Source.js";
+import type { AnyTagRegistry } from "./Tag.js";
+
+export interface ParseOptions extends LexerParseOptions {
+  readonly tags?: AnyTagRegistry;
+}
 
 class Templates {
   pos = 0;
@@ -12,6 +23,7 @@ class Templates {
     readonly maxDepth: number,
     readonly budget: { remaining: number },
     readonly groupedExpressions = false,
+    readonly tags?: AnyTagRegistry,
   ) {}
   tag() {
     const t = this.tokens[this.pos];
@@ -50,6 +62,7 @@ class Templates {
           this.maxDepth,
           this.budget,
           this.groupedExpressions,
+          this.tags,
         ).body([], depth + 1, loop);
         for (const node of nested) nodes.push(node);
         continue;
@@ -373,7 +386,38 @@ class Templates {
         });
       } else if (tag === "raw" || tag === "comment") {
         e.fail(`Invalid ${tag} syntax`);
-      } else e.fail(`Unsupported tag '${tag}'`);
+      } else {
+        const custom = this.tags?.tags.get(tag);
+        if (!custom) throw e.fail(`Unsupported tag '${tag}'`);
+        const afterTag = e.words[0]!.end;
+        const rawSlice = t.text.slice(afterTag);
+        const leadingWs = rawSlice.length - rawSlice.trimStart().length;
+        const rawArgs = rawSlice.trim();
+        const argsStart = t.offset + afterTag + leadingWs;
+        const argsSpan = span(t.span.sourceId, argsStart, argsStart + rawArgs.length);
+        if (custom.kind === "inline") {
+          nodes.push({
+            _tag: "CustomTag",
+            name: tag,
+            kind: "inline",
+            rawArgs,
+            argsSpan,
+            span: t.span,
+          });
+        } else {
+          const endName = `end${tag}`;
+          const body = yield* this.body([endName], depth + 1, loop);
+          nodes.push({
+            _tag: "CustomTag",
+            name: tag,
+            kind: "block",
+            rawArgs,
+            argsSpan,
+            body,
+            span: end(endName),
+          });
+        }
+      }
     }
     return nodes;
   }
@@ -383,8 +427,9 @@ export const parse = (
   options: ParseOptions = {},
 ): Effect.Effect<Document, ParseError> =>
   Effect.gen(function* () {
+    const { tags, ...lexOptions } = options;
     const source = typeof input === "string" ? make(input) : input;
-    const tokens = yield* lex(source, options);
+    const tokens = yield* lex(source, lexOptions);
     const iterator = new Templates(
       tokens,
       Math.min(options.maxDepth ?? 128, 256),
@@ -392,6 +437,7 @@ export const parse = (
         remaining: (options.maxTokens ?? 100_000) - tokens.length,
       },
       options.groupedExpressions,
+      tags,
     ).body();
     let result: IteratorResult<void, Node[]>;
     do {
@@ -434,4 +480,3 @@ export const parse = (
         : {}),
     };
   }).pipe(Effect.withSpan("liquid.parse"));
-export type { ParseOptions } from "./Lexer.js";

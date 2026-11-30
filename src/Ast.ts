@@ -43,6 +43,15 @@ export interface PartialBinding {
   readonly value: Expression;
   readonly alias?: string;
 }
+export interface CustomTagNode {
+  readonly _tag: "CustomTag";
+  readonly name: string;
+  readonly kind: "inline" | "block";
+  readonly rawArgs: string;
+  readonly argsSpan: Span;
+  readonly body?: readonly Node[];
+  readonly span: Span;
+}
 export type Node =
   | {
       readonly _tag: "Counter";
@@ -139,7 +148,8 @@ export type Node =
       readonly template: Expression;
       readonly args: Readonly<Record<string, Expression>>;
       readonly span: Span;
-    };
+    }
+  | CustomTagNode;
 export interface Document {
   readonly whitespace?: WhitespaceOptions;
   readonly delimiters?: DelimiterOptions;
