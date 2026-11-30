@@ -79,41 +79,38 @@ export function parsePropertyPath(path: string): PropertyPath | undefined {
   return undefined;
 }
 
+function walkSegments(
+  item: Value,
+  base: Value | undefined,
+  segments: readonly Expression[],
+  depth: number,
+): Value | undefined {
+  let current = base;
+  for (const segment of segments) {
+    if (current === undefined) return undefined;
+    const key = evaluateSegment(item, segment, depth);
+    if (key === undefined) return undefined;
+    current = lookup(current, key);
+  }
+  return current;
+}
+
 function evaluateSegment(item: Value, expr: Expression, depth: number): Value | undefined {
   if (depth > MAX_KEY_DEPTH) return undefined;
   switch (expr._tag) {
     case "Literal":
       return expr.value;
-    case "Lookup": {
-      let current: Value | undefined = lookup(item, expr.root);
-      for (const segment of expr.segments) {
-        if (current === undefined) return undefined;
-        const key = evaluateSegment(item, segment, depth + 1);
-        if (key === undefined) return undefined;
-        current = lookup(current, key);
-      }
-      return current;
-    }
-    case "SelfLookup": {
-      let current: Value | undefined = item;
-      for (const segment of expr.segments) {
-        if (current === undefined) return undefined;
-        const key = evaluateSegment(item, segment, depth + 1);
-        if (key === undefined) return undefined;
-        current = lookup(current, key);
-      }
-      return current;
-    }
-    case "Access": {
-      let current: Value | undefined = evaluateSegment(item, expr.receiver, depth + 1);
-      for (const segment of expr.segments) {
-        if (current === undefined) return undefined;
-        const key = evaluateSegment(item, segment, depth + 1);
-        if (key === undefined) return undefined;
-        current = lookup(current, key);
-      }
-      return current;
-    }
+    case "Lookup":
+      return walkSegments(item, lookup(item, expr.root), expr.segments, depth + 1);
+    case "SelfLookup":
+      return walkSegments(item, item, expr.segments, depth + 1);
+    case "Access":
+      return walkSegments(
+        item,
+        evaluateSegment(item, expr.receiver, depth + 1),
+        expr.segments,
+        depth + 1,
+      );
     default:
       return undefined;
   }
@@ -125,13 +122,7 @@ export function resolvePropertyPath(
   path: PropertyPath | undefined,
 ): PropertyLookupResult {
   if (!path) return MISSING;
-  let current: Value | undefined = item;
-  for (const segment of path.segments) {
-    if (current === undefined) return MISSING;
-    const key = evaluateSegment(item, segment, 0);
-    if (key === undefined) return MISSING;
-    current = lookup(current, key);
-  }
+  const current = walkSegments(item, item, path.segments, 0);
   return current === undefined ? MISSING : { found: true, value: current };
 }
 

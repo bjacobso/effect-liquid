@@ -7,6 +7,12 @@ import type { BuiltinFilterError, Diagnostic } from "./Diagnostic.js";
 import { ParseError } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
+import {
+  checkForloopType,
+  diagnosticKey,
+  sequenceElementMembers,
+  tablerowloopType,
+} from "./ProjectCommon.js";
 import type { Span } from "./Source.js";
 import { type AnyTagRegistry, parseTagArgs } from "./Tag.js";
 import * as T from "./Type.js";
@@ -157,16 +163,7 @@ export const check = <E = never, R = never>(
         at,
       );
     const sequenceElement = (type: T.Type, at: Span): T.Type =>
-      boundedUnion(
-        T.members(type).map((t) => {
-          if (t._tag === "Array") return t.item;
-          if (t._tag === "Tuple") return T.union(...t.items);
-          if (t._tag === "Nil" || t._tag === "Missing" || t._tag === "Never") return T.never;
-          if (t._tag === "Unknown") return T.unknown;
-          return t;
-        }),
-        at,
-      );
+      boundedUnion(sequenceElementMembers(type), at);
     const resolveLookup = (
       e: Extract<Expression, { _tag: "Lookup" }>,
       env: Binding.Flow<T.Type>,
@@ -620,7 +617,7 @@ export const check = <E = never, R = never>(
           narrow(e.right, env, false);
           return;
         }
-        if (e.operator === "==" || e.operator === "!=" || e.operator === "<>") {
+        if (e.operator === "==" || e.operator === "!=") {
           const eq = (e.operator === "==") === truthy;
           const pair =
             e.left._tag === "Lookup" && e.right._tag === "Literal"
@@ -754,24 +751,7 @@ export const check = <E = never, R = never>(
               n.collection.span,
             );
             const loopVar = n._tag === "TableRow" ? "tablerowloop" : "forloop";
-            const loopMeta = T.record({
-              index: T.number,
-              index0: T.number,
-              rindex: T.number,
-              rindex0: T.number,
-              first: T.boolean,
-              last: T.boolean,
-              length: T.number,
-              ...(n._tag === "TableRow"
-                ? {
-                    col: T.number,
-                    col0: T.number,
-                    row: T.number,
-                    col_first: T.boolean,
-                    col_last: T.boolean,
-                  }
-                : { parentloop: T.unknown }),
-            });
+            const loopMeta = n._tag === "TableRow" ? tablerowloopType : checkForloopType;
             const loopState = Binding.fork(env);
             let lastIter = Binding.fork(loopState);
             let converged = false;
@@ -913,14 +893,7 @@ export const check = <E = never, R = never>(
         }
     };
     body(document.body, Binding.make());
-    const sorted = [
-      ...new Map(
-        diagnostics.map((d) => [
-          `${d.span.sourceId}:${d.span.start}:${d.span.end}:${d.code}:${d.message}`,
-          d,
-        ]),
-      ).values(),
-    ].sort(
+    const sorted = [...new Map(diagnostics.map((d) => [diagnosticKey(d), d])).values()].sort(
       (a, b) =>
         a.span.sourceId.localeCompare(b.span.sourceId) ||
         a.span.start - b.span.start ||

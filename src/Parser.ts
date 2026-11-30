@@ -29,7 +29,7 @@ class Templates {
     const t = this.tokens[this.pos];
     return t?.kind === "tag" ? t.text.trim().split(/\s/)[0] : undefined;
   }
-  *body(stops: readonly string[] = [], depth = 0, loop = false): Generator<void, Node[]> {
+  *body(stops: readonly string[] = [], depth = 0): Generator<void, Node[]> {
     const nodes: Node[] = [];
     while (this.pos < this.tokens.length && !stops.includes(this.tag() ?? "")) {
       yield;
@@ -63,7 +63,7 @@ class Templates {
           this.budget,
           this.groupedExpressions,
           this.tags,
-        ).body([], depth + 1, loop);
+        ).body([], depth + 1);
         for (const node of nested) nodes.push(node);
         continue;
       }
@@ -97,7 +97,6 @@ class Templates {
         continue;
       }
       const e = new Expressions(t, this.maxDepth, this.groupedExpressions);
-      if (depth > this.maxDepth) e.fail("Template nesting limit exceeded");
       if (t.kind === "output") {
         const expression = e.pipeline();
         e.done();
@@ -146,14 +145,14 @@ class Templates {
       } else if (tag === "capture") {
         const name = e.words[e.pos]?.quoted ? e.words[e.pos++]!.text : e.name();
         e.done();
-        const body = yield* this.body(["endcapture"], depth + 1, loop);
+        const body = yield* this.body(["endcapture"], depth + 1);
         nodes.push({ _tag: "Capture", name, body, span: end("endcapture") });
       } else if (tag === "if" || tag === "unless") {
         let condition = e.condition();
         e.done();
         if (tag === "unless") condition = { _tag: "Not", value: condition, span: condition.span };
         const branches = [
-          { condition, body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop) },
+          { condition, body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1) },
         ];
         while (this.tag() === "elsif") {
           const b = new Expressions(
@@ -166,7 +165,7 @@ class Templates {
           b.done();
           branches.push({
             condition,
-            body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop),
+            body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1),
           });
         }
         let otherwise: Node[] = [];
@@ -178,11 +177,11 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop);
+          otherwise = yield* this.body(["elsif", "else", `end${tag}`], depth + 1);
           if (tag === "unless") {
             while (this.tag() === "else" || this.tag() === "elsif") {
               this.pos++;
-              yield* this.body(["elsif", "else", "endunless"], depth + 1, loop);
+              yield* this.body(["elsif", "else", "endunless"], depth + 1);
             }
           } else {
             const unexpected = this.tag();
@@ -235,7 +234,7 @@ class Templates {
           } else e.fail("Unsupported loop option");
         }
         if (tag === "tablerow") {
-          const body = yield* this.body(["endtablerow"], depth + 1, true);
+          const body = yield* this.body(["endtablerow"], depth + 1);
           nodes.push({
             _tag: "TableRow",
             name,
@@ -249,7 +248,7 @@ class Templates {
           });
           continue;
         }
-        const body = yield* this.body(["else", "endfor"], depth + 1, true);
+        const body = yield* this.body(["else", "endfor"], depth + 1);
         let otherwise: Node[] = [];
         if (this.tag() === "else") {
           const b = new Expressions(
@@ -259,7 +258,7 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["endfor"], depth + 1, true);
+          otherwise = yield* this.body(["endfor"], depth + 1);
         }
         const collectionText = t.text.slice(
           collection.span.start - t.offset,
@@ -283,7 +282,7 @@ class Templates {
       } else if (tag === "case") {
         const expression = e.atom();
         e.done();
-        const leading = yield* this.body(["when", "else", "endcase"], depth + 1, loop);
+        const leading = yield* this.body(["when", "else", "endcase"], depth + 1);
         if (leading.some((n) => n._tag !== "Text" || n.value.trim()))
           e.fail("Only whitespace is allowed before when");
         const branches: { values: Expression[]; body: Node[] }[] = [];
@@ -299,7 +298,7 @@ class Templates {
           b.done();
           branches.push({
             values,
-            body: yield* this.body(["when", "else", "endcase"], depth + 1, loop),
+            body: yield* this.body(["when", "else", "endcase"], depth + 1),
           });
         }
         let otherwise: Node[] = [];
@@ -311,13 +310,13 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["else", "when", "endcase"], depth + 1, loop);
+          otherwise = yield* this.body(["else", "when", "endcase"], depth + 1);
           let elseCount = 1;
           while (this.tag() === "else" || this.tag() === "when") {
             const tag = this.tag();
             this.pos++;
             if (tag === "else") elseCount++;
-            const body = yield* this.body(["else", "when", "endcase"], depth + 1, loop);
+            const body = yield* this.body(["else", "when", "endcase"], depth + 1);
             if (tag === "when" && elseCount === 1) otherwise.push(...body);
           }
         }
@@ -328,7 +327,7 @@ class Templates {
       } else if (tag === "block") {
         const name = e.pos < e.words.length ? e.name() : "";
         e.done();
-        const body = yield* this.body(["endblock"], depth + 1, loop);
+        const body = yield* this.body(["endblock"], depth + 1);
         nodes.push({ _tag: "Block", name, body, span: end("endblock") });
       } else if (tag === "layout") {
         const template = e.take("none") ? undefined : e.atom(false);
@@ -341,7 +340,7 @@ class Templates {
           args[name] = e.atom();
         }
         e.done();
-        const body = yield* this.body([], depth + 1, loop);
+        const body = yield* this.body([], depth + 1);
         nodes.push({
           _tag: "Layout",
           ...(template ? { template } : {}),
@@ -406,7 +405,7 @@ class Templates {
           });
         } else {
           const endName = `end${tag}`;
-          const body = yield* this.body([endName], depth + 1, loop);
+          const body = yield* this.body([endName], depth + 1);
           nodes.push({
             _tag: "CustomTag",
             name: tag,

@@ -7,11 +7,16 @@ import type { BuiltinFilterError, Diagnostic, LoadError, ParseError } from "./Di
 import { ParseError as ParseErrorClass } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
-import type { ParseOptions } from "./Lexer.js";
-import { parse } from "./Parser.js";
+import {
+  assemblePartialArgs,
+  createDepRecorder,
+  diagnosticKey,
+  docParseOptions,
+  parseChild,
+  staticTemplateName,
+} from "./ProjectCommon.js";
 import type { Span } from "./Source.js";
 import {
-  type DependencyRevision,
   parseOptionsKey,
   registryRevision,
   sourceRevision,
@@ -66,21 +71,6 @@ const mergeSlots = (slots: readonly (ProjectSlot | undefined)[]): ProjectSlot =>
   external: slots.some((s) => !s || s.external),
   origins: unique(slots.flatMap((s) => s?.origins ?? [])),
 });
-
-const docParseOptions = (doc: Document): ParseOptions => ({
-  ...doc.whitespace,
-  ...doc.delimiters,
-  groupedExpressions: doc.groupedExpressions ?? false,
-});
-
-const staticTemplateName = (expr: Expression, doc: Document): string | undefined => {
-  const outputLeft = doc.delimiters?.outputDelimiterLeft ?? "{{";
-  return expr._tag === "Literal" &&
-    typeof expr.value === "string" &&
-    !expr.value.includes(outputLeft)
-    ? expr.value
-    : undefined;
-};
 
 const collectBlocks = (nodes: readonly Node[]): string[] => {
   const names = new Set<string>();
@@ -213,35 +203,11 @@ export const analyzeProject = <E = never, R = never>(
     const seenDiagnostics = new Set<string>();
     const reasons = new Set<string>();
     const externalPaths = new Set<string>();
-    const dependencyRevisions: DependencyRevision[] = [];
-    const seenDeps = new Set<string>();
+    const { dependencyRevisions, recordDep } = createDepRecorder();
     let visited = 0;
 
-    const recordDep = (
-      specifier: string,
-      referrer: string,
-      kind: "render" | "include" | "layout",
-      id: string,
-      revision: string,
-    ) => {
-      const key = `${specifier}\0${referrer}\0${kind}`;
-      if (!seenDeps.has(key)) {
-        seenDeps.add(key);
-        dependencyRevisions.push({ specifier, referrer, kind, id, revision });
-      }
-    };
-
-    const parseChild = (
-      source: {
-        readonly id: string;
-        readonly text: string;
-        readonly revision?: string;
-      },
-      opts: ParseOptions,
-    ) => (options.cache ? options.cache.getOrParse(source, opts, registry) : parse(source, opts));
-
     const addDiagnostic = (diagnostic: Diagnostic) => {
-      const key = `${diagnostic.code}:${diagnostic.span.sourceId}:${diagnostic.span.start}:${diagnostic.message}`;
+      const key = diagnosticKey(diagnostic);
       if (!seenDiagnostics.has(key)) {
         seenDiagnostics.add(key);
         diagnostics.push(diagnostic);
@@ -527,7 +493,12 @@ export const analyzeProject = <E = never, R = never>(
                     cyclic: false,
                     blocks: overriddenBlocks,
                   });
-                  const layoutDoc = yield* parseChild(source, docParseOptions(doc));
+                  const layoutDoc = yield* parseChild(
+                    source,
+                    docParseOptions(doc),
+                    options.cache,
+                    registry,
+                  );
                   const layoutAnalysis = yield* analyze(layoutDoc, registry);
                   const layoutEnv = Binding.fork(currentEnv);
                   for (const [argName, argExpr] of Object.entries(n.args)) {
@@ -551,17 +522,7 @@ export const analyzeProject = <E = never, R = never>(
                   if (n.with) visitExpr(n.with.value, currentEnv);
                   if (n.for) visitExpr(n.for.value, currentEnv);
                   const target = staticTemplateName(n.template, doc);
-                  const args: Record<string, Expression> = Object.assign(
-                    Object.create(null),
-                    n.args,
-                  );
-                  if (n.with && (n.with.alias ?? target) !== undefined) {
-                    args[n.with.alias ?? target!] = n.with.value;
-                  }
-                  const iteration = n.for
-                    ? { name: n.for.alias ?? "undefined", collection: n.for.value }
-                    : undefined;
-                  if (iteration) args[iteration.name] = iteration.collection;
+                  const { args, iteration } = assemblePartialArgs(n, target);
 
                   if (target === undefined) {
                     edges.push({
@@ -658,7 +619,12 @@ export const analyzeProject = <E = never, R = never>(
                     cyclic: false,
                   });
 
-                  const child = yield* parseChild(source, docParseOptions(doc));
+                  const child = yield* parseChild(
+                    source,
+                    docParseOptions(doc),
+                    options.cache,
+                    registry,
+                  );
                   const childAnalysis = yield* analyze(child, registry);
 
                   if (n.mode === "render") {

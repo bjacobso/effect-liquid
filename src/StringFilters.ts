@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { Filter, Signature } from "./Filter.js";
-import { isArray, stringify, type Value } from "./Value.js";
+import { hostString, isArray, numeric, stringify, type Value } from "./Value.js";
 
 const entries: [string, Filter<BuiltinFilterError>][] = [];
 const define = (
@@ -127,8 +127,6 @@ text("strip_newlines", (value) => value.replace(/\r?\n/g, ""));
 text("newline_to_br", (value) => value.replace(/\r?\n/g, "<br />\n"));
 text("normalize_whitespace", (value) => value.replace(/\s+/g, " "));
 text("squish", (value) => value.replace(/\s+/g, " ").trim());
-const hostString = (value: Value): string =>
-  isArray(value) ? value.map(hostString).join(",") : stringify(value);
 entries.push([
   "array_to_sentence_string",
   {
@@ -161,14 +159,6 @@ entries.push([
           }),
   },
 ]);
-const numeric = (value: Value | undefined) =>
-  Number(
-    value == null
-      ? 0
-      : typeof value === "number" || typeof value === "boolean"
-        ? value
-        : hostString(value),
-  );
 define(
   "truncate",
   (value, args) => {

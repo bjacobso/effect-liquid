@@ -6,6 +6,7 @@ import type { Diagnostic } from "./Diagnostic.js";
 import { type BuiltinFilterError, ParseError } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
+import { assemblePartialArgs, staticTemplateName } from "./ProjectCommon.js";
 import type { Span } from "./Source.js";
 import { type AnyTagRegistry, parseTagArgs } from "./Tag.js";
 export interface Declaration {
@@ -687,22 +688,10 @@ export const analyze = <E = never, R = never>(
             if (n.with) expression(n.with.value, current, control, recording);
             if (n.for) expression(n.for.value, current, control, recording);
             if (recording) {
-              const target =
-                n.template._tag === "Literal" &&
-                typeof n.template.value === "string" &&
-                !n.template.value.includes("{{")
-                  ? n.template.value
-                  : undefined;
-              const args: Record<string, Expression> = Object.assign(Object.create(null), n.args);
-              if (n.with && (n.with.alias ?? target) !== undefined)
-                args[n.with.alias ?? target!] = n.with.value;
-              const iteration = n.for
-                ? { name: n.for.alias ?? "undefined", collection: n.for.value }
-                : undefined;
-              if (iteration) {
-                args[iteration.name] = iteration.collection;
-                if (iteration.collection._tag !== "Lookup")
-                  reasons.push(`Render collection provenance is conservative at ${n.span.start}`);
+              const target = staticTemplateName(n.template, document);
+              const { args, iteration } = assemblePartialArgs(n, target);
+              if (iteration && iteration.collection._tag !== "Lookup") {
+                reasons.push(`Render collection provenance is conservative at ${n.span.start}`);
               }
               dependencies.push({
                 mode: n.mode,

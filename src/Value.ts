@@ -21,6 +21,13 @@ export const stringify = (value: Value | undefined): string =>
       : typeof value === "object"
         ? "[object Object]"
         : String(value);
+export const hostString = (value: Value): string =>
+  isArray(value) ? value.map(hostString).join(",") : stringify(value);
+export const numeric = (value: Value | undefined): number => {
+  if (value == null) return 0;
+  if (typeof value === "object" && !isArray(value)) return Number.NaN;
+  return Number(isArray(value) ? hostString(value) : value);
+};
 export const empty = (value: Value | undefined): boolean =>
   value === "" ||
   (isArray(value) && value.length === 0) ||

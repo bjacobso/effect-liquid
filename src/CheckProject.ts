@@ -1,14 +1,22 @@
 import { Effect } from "effect";
-import type { Document, Expression, Node } from "./Ast.js";
+import type { Document, Node } from "./Ast.js";
 import { registry as builtins } from "./Builtins.js";
 import { type CheckOptions, check } from "./Check.js";
 import type { BuiltinFilterError, Diagnostic, LoadError, ParseError } from "./Diagnostic.js";
 import type { Registry } from "./Filter.js";
-import type { ParseOptions } from "./Lexer.js";
-import { parse } from "./Parser.js";
+import {
+  assemblePartialArgs,
+  createDepRecorder,
+  diagnosticKey,
+  docParseOptions,
+  forloopType,
+  iterationItemType,
+  parseChild,
+  staticTemplateName,
+  tablerowloopType,
+} from "./ProjectCommon.js";
 import type { Span } from "./Source.js";
 import {
-  type DependencyRevision,
   parseOptionsKey,
   registryRevision,
   sourceRevision,
@@ -38,19 +46,11 @@ const LOCAL_ONLY_REASONS = new Set([
   "Block inheritance requires project checking",
 ]);
 
-const docParseOptions = (doc: Document): ParseOptions => ({
-  ...doc.whitespace,
-  ...doc.delimiters,
-  groupedExpressions: doc.groupedExpressions ?? false,
-});
-
-const staticTemplateName = (expr: Expression, doc: Document): string | undefined => {
-  const outputLeft = doc.delimiters?.outputDelimiterLeft ?? "{{";
-  return expr._tag === "Literal" &&
-    typeof expr.value === "string" &&
-    !expr.value.includes(outputLeft)
-    ? expr.value
-    : undefined;
+const mergeConditionalType = (existing: T.Type | undefined, incoming: T.Type): T.Type => {
+  const members = T.members(incoming);
+  if (!members.some((m) => m._tag === "Missing")) return incoming;
+  const definedParts = members.filter((m) => m._tag !== "Missing");
+  return existing ? T.union(...definedParts, existing) : T.union(...definedParts, T.missing);
 };
 
 const mergeRecordType = (base: T.Type, extra: Readonly<Record<string, T.Type>>): T.Type => {
@@ -69,17 +69,8 @@ const mergeAssignedIntoContext = (base: T.Type, assigned: ReadonlyMap<string, T.
   const fields: Record<string, T.Type> =
     base._tag === "Record" ? Object.assign(Object.create(null), base.fields) : Object.create(null);
   for (const [name, assignedType] of assigned) {
-    const members = T.members(assignedType);
-    const isConditional = members.some((m) => m._tag === "Missing");
-    if (!isConditional) {
-      fields[name] = assignedType;
-    } else {
-      const existing = Object.getOwnPropertyDescriptor(fields, name)?.value as T.Type | undefined;
-      const definedParts = members.filter((m) => m._tag !== "Missing");
-      fields[name] = existing
-        ? T.union(...definedParts, existing)
-        : T.union(...definedParts, T.missing);
-    }
+    const existing = Object.getOwnPropertyDescriptor(fields, name)?.value as T.Type | undefined;
+    fields[name] = mergeConditionalType(existing, assignedType);
   }
   return base._tag === "Record" ? T.record(fields, base.index) : T.record(fields);
 };
@@ -100,18 +91,7 @@ const applyAssignedMap = (
   delta: ReadonlyMap<string, T.Type>,
 ): void => {
   for (const [name, type] of delta) {
-    const members = T.members(type);
-    const isConditional = members.some((m) => m._tag === "Missing");
-    if (!isConditional) {
-      target.set(name, type);
-    } else {
-      const existing = target.get(name);
-      const definedParts = members.filter((m) => m._tag !== "Missing");
-      target.set(
-        name,
-        existing ? T.union(...definedParts, existing) : T.union(...definedParts, T.missing),
-      );
-    }
+    target.set(name, mergeConditionalType(target.get(name), type));
   }
 };
 
@@ -205,29 +185,6 @@ const containsProjectNodes = (nodes: readonly Node[]): boolean =>
     }
   });
 
-const iterationItemType = (type: T.Type): T.Type =>
-  T.union(
-    ...T.members(type).map((member) =>
-      member._tag === "Array"
-        ? member.item
-        : member._tag === "Tuple"
-          ? T.union(...member.items)
-          : member._tag === "String"
-            ? T.string
-            : T.unknown,
-    ),
-  );
-
-const forloopType = T.record({
-  index: T.number,
-  index0: T.number,
-  rindex: T.number,
-  rindex0: T.number,
-  first: T.boolean,
-  last: T.boolean,
-  length: T.number,
-});
-
 export const checkProject = <E = never, R = never>(
   document: Document,
   contract: T.Type,
@@ -260,28 +217,8 @@ export const checkProject = <E = never, R = never>(
 
     const diagnostics: Diagnostic[] = [];
     const reasons = new Set<string>();
-    const dependencyRevisions: DependencyRevision[] = [];
-    const seenDeps = new Set<string>();
+    const { dependencyRevisions, recordDep } = createDepRecorder();
     let count = 0;
-
-    const recordDep = (
-      specifier: string,
-      referrer: string,
-      kind: "render" | "include" | "layout",
-      id: string,
-      revision: string,
-    ) => {
-      const key = `${specifier}\0${referrer}\0${kind}`;
-      if (!seenDeps.has(key)) {
-        seenDeps.add(key);
-        dependencyRevisions.push({ specifier, referrer, kind, id, revision });
-      }
-    };
-
-    const parseChild = (
-      source: { readonly id: string; readonly text: string; readonly revision?: string },
-      opts: ParseOptions,
-    ) => (options.cache ? options.cache.getOrParse(source, opts, registry) : parse(source, opts));
 
     const incomplete = (message: string, span: Span) => {
       reasons.add(message);
@@ -358,15 +295,7 @@ export const checkProject = <E = never, R = never>(
                 const source = yield* loader.load(target, doc.source.id, node.mode);
                 recordDep(target, doc.source.id, node.mode, source.id, sourceRevision(source));
 
-                const args: Record<string, Expression> = Object.assign(
-                  Object.create(null),
-                  node.args,
-                );
-                if (node.with) args[node.with.alias ?? target] = node.with.value;
-                const iteration = node.for
-                  ? { name: node.for.alias ?? "undefined", collection: node.for.value }
-                  : undefined;
-                if (iteration) args[iteration.name] = iteration.collection;
+                const { args, iteration } = assemblePartialArgs(node, target);
 
                 const argFields: Record<string, T.Type> = Object.create(null);
                 for (const [name, arg] of Object.entries(args)) {
@@ -405,7 +334,12 @@ export const checkProject = <E = never, R = never>(
                     incomplete(`Cyclic partial contract: ${source.id}`, node.span);
                     continue;
                   }
-                  const child = yield* parseChild(source, docParseOptions(doc));
+                  const child = yield* parseChild(
+                    source,
+                    docParseOptions(doc),
+                    options.cache,
+                    registry,
+                  );
                   yield* visit(child, expected, [...ancestors, source.id]);
                 } else {
                   // Shared include flow checking: merge caller context, globals, and include args.
@@ -432,7 +366,12 @@ export const checkProject = <E = never, R = never>(
                     incomplete(`Cyclic partial contract: ${source.id}`, node.span);
                     continue;
                   }
-                  const child = yield* parseChild(source, docParseOptions(doc));
+                  const child = yield* parseChild(
+                    source,
+                    docParseOptions(doc),
+                    options.cache,
+                    registry,
+                  );
                   const childAssigned = yield* visit(child, expected, [...ancestors, source.id]);
                   applyAssignedMap(assigned, childAssigned);
                   currentContext = mergeAssignedIntoContext(currentContext, childAssigned);
@@ -496,7 +435,12 @@ export const checkProject = <E = never, R = never>(
                   incomplete(`Cyclic layout contract: ${source.id}`, node.span);
                   continue;
                 }
-                const layoutDoc = yield* parseChild(source, docParseOptions(doc));
+                const layoutDoc = yield* parseChild(
+                  source,
+                  docParseOptions(doc),
+                  options.cache,
+                  registry,
+                );
                 yield* visit(layoutDoc, expected, [...ancestors, source.id]);
                 continue;
               }
@@ -573,7 +517,8 @@ export const checkProject = <E = never, R = never>(
                   ] ?? T.unknown;
                 const loopContext = mergeRecordType(currentContext, {
                   [node.name]: iterationItemType(colType),
-                  [node._tag === "TableRow" ? "tablerowloop" : "forloop"]: forloopType,
+                  [node._tag === "TableRow" ? "tablerowloop" : "forloop"]:
+                    node._tag === "TableRow" ? tablerowloopType : forloopType,
                 });
                 const bodyAssigned = yield* processNodes(node.body, loopContext);
                 const elseAssigned =
@@ -618,11 +563,7 @@ export const checkProject = <E = never, R = never>(
 
     yield* visit(document, contract, [document.source.id]);
 
-    const deduped = [
-      ...new Map(
-        diagnostics.map((d) => [`${d.code}:${d.span.sourceId}:${d.span.start}:${d.message}`, d]),
-      ).values(),
-    ];
+    const deduped = [...new Map(diagnostics.map((d) => [diagnosticKey(d), d])).values()];
 
     const result: ProjectCheckResult = {
       passed: !deduped.some((d) => d.severity === "error"),
