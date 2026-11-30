@@ -3069,7 +3069,10 @@
       "status": "deferred"
     },
     "cache": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/project-cache.test.ts"
+      ]
     },
     "extname": {
       "status": "deferred"
@@ -3084,10 +3087,16 @@
       "status": "deferred"
     },
     "dateFormat": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/date-filters.test.ts"
+      ]
     },
     "locale": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/date-filters.test.ts"
+      ]
     },
     "trimTagRight": {
       "status": "partial",
@@ -3342,7 +3351,10 @@
       ]
     },
     "preserveTimezones": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/date-filters.test.ts"
+      ]
     },
     "strictFilters": {
       "status": "partial",
@@ -3519,13 +3531,22 @@
       ]
     },
     "memoryLimit": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/compat-sweep.test.ts"
+      ]
     },
     "parseLimit": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/compat-sweep.test.ts"
+      ]
     },
     "renderLimit": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/compat-sweep.test.ts"
+      ]
     },
     "outputEscape": {
       "status": "partial",
@@ -3607,18 +3628,18 @@
     "parse": "implemented",
     "render": "implemented",
     "renderStream": "implemented as Effect Stream",
-    "analyze": "implemented with explicit conservative-flow coverage",
-    "analyzeProject": "implemented for bounded render dependencies; include summaries are partial",
-    "check": "experimental gradual checker",
-    "checkProject": "experimental render-contract checking",
+    "analyze": "implemented with flow-aware analysis, bounded loop fixed-point, control transfers, and explicit built-in tag metadata",
+    "analyzeProject": "implemented for bounded render, include, and layout dependencies with flow summaries and cyclic bounds",
+    "check": "implemented gradual document checker with Liquid truthiness/equality guards, branch joins, loop widening, and complete built-in filter signatures",
+    "checkProject": "implemented project contract checking for render, include, and layout",
     "typedTemplates": "tagged templates with typed external paths and render context; raw Liquid checked separately",
     "schema": "decoded structural projection; recursive/opaque shapes are partial",
     "customFilters": "Effect registry preserves typed errors and service requirements",
     "customTags": "deferred",
-    "cache": "deferred",
+    "cache": "implemented as bounded LRU TemplateCache keyed by source, options, and registry revisions",
     "dropInLiquidClass": "out of scope",
     "syncPromiseFacades": "out of scope",
     "browser": "core bundle verified; no Node adapters imported by parser",
-    "cli": "local parse/analyze/render/check; filesystem project CLI deferred"
+    "cli": "local and filesystem project (--root, --extname) parse/analyze/render/check with JSON diagnostics"
   }
 }

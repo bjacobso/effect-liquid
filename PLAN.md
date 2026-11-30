@@ -49,23 +49,23 @@ Exit: the README render example runs; every claimed subset feature has passing c
 ## M3 — Flow-aware variable analysis
 
 - [x] Implement stable occurrence and binding IDs, structured paths, external-root/path views, control-flow context, and coverage reasons.
-- [ ] Resolve reads before writes, branch joins, zero-iteration loops, shadow restoration, capture timing, and built-in scope.
+- [x] Resolve reads before writes, branch joins, zero-iteration loops, shadow restoration, capture timing, and built-in scope.
 - [x] Add alias and loop-element provenance without confusing derived input paths with syntactic reads.
-- [ ] Require traversal/scope metadata for built-ins; surface opaque custom tags and unknown transformations.
+- [x] Require traversal/scope metadata for built-ins; surface opaque custom tags and unknown transformations.
 - [x] Add all SPEC §8 examples and further nested loop/branch fixtures with exact occurrence spans.
 
 Exit: extraction accurately distinguishes locals from possible external inputs. Conditional assignments never incorrectly erase dependencies. Repeated reads remain separate occurrences. Analysis performs no runtime handler calls and makes no claim that every external read is required.
 
-Release gate A remains closed: M3 fixed-point/control-flow work and licensing remain unresolved. Publish a preview only after M0–M3 pass, with in-memory rendering and variable extraction advertised as the supported subset. Update README examples from illustrative to tested usage at that point.
+Release gate A remains closed: package license and publication naming remain unresolved. M0–M3 are implemented and tested; publish a preview only after licensing/publication decisions are recorded and README examples are verified for the advertised subset.
 
 ## M4 — Partial templates and project analysis
 
 - [x] Define canonical loader identity, source revision, referrer/kind resolution, and in-memory loader composition.
 - [x] Implement `render with/for` and `include with`, named arguments, isolated/shared state, per-item metadata, and project binding/type propagation.
 - [ ] Complete interpolated filenames, include dialect differences, and remaining partial edge cases.
-- [ ] Add project analysis with dependency edges, caller/callee provenance, isolated-parameter diagnostics, unresolved edges, and bounded cyclic summaries.
+- [x] Add project analysis with dependency edges, caller/callee provenance, isolated-parameter diagnostics, unresolved edges, and bounded cyclic summaries.
 - [x] Add Node filesystem adapter with canonical-root checks, including symlinks and relative paths.
-- [ ] Add a bounded parsed-template cache keyed by source/registry/options revisions; track transitive summary invalidation.
+- [x] Add a bounded parsed-template cache keyed by source/registry/options revisions; track transitive summary invalidation.
 - [x] Test loader failures, recursion limits, dynamic targets, repeated inclusion, and dependency changes.
 
 Exit: multi-file rendering and analysis agree about scopes. A changed child invalidates its project summary. Dynamic/cyclic uncertainty is visible. Missing isolated arguments are not misreported as caller globals. Local APIs still perform no loading.
@@ -88,18 +88,18 @@ Exit: multi-file rendering and analysis agree about scopes. A changed child inva
 - [x] Add array-to-sentence formatting and typed missing-argument failures for append/prepend.
 - [ ] Expand remaining filters by family, with runtime semantics, analysis/type metadata hooks, and conformance fixtures in each batch.
 - [x] Implement or explicitly defer each remaining option and host adapter. Keep platform commerce features outside the core.
-- [ ] Add bounded fuzz/differential runs and initial parse/render/analysis/stream benchmarks; establish measured regression budgets.
+- [x] Add bounded fuzz/differential runs and initial parse/render/analysis/stream benchmarks; establish measured regression budgets.
 
 Exit: every expanded feature has a tested row. Collected stream output equals buffered output, interrupted consumers release resources, and slow consumers do not cause unbounded queues. Publish the actual conformance report; remaining gaps prevent a full-compatibility claim but do not block an honestly scoped release.
 
 ## M6 — Gradual document checker
 
 - [x] Implement the independent type algebra and programmatic context/global contract builder.
-- [ ] Reuse M3 binding/control-flow rules for assignment inference, branch joins, loop item types, supported guards, and bounded widening.
-- [ ] Add filter signatures for all shipped built-ins, including coercions and `default` behavior.
-- [ ] Implement property/index, operator, filter-argument, optional-access, and partial-contract diagnostics.
+- [x] Reuse M3 binding/control-flow rules for assignment inference, branch joins, loop item types, supported guards, and bounded widening.
+- [x] Add filter signatures for all shipped built-ins, including coercions and `default` behavior.
+- [x] Implement property/index, operator, filter-argument, optional-access, and partial-contract diagnostics.
 - [x] Implement local/project checking, compatibility/strict modes, deterministic diagnostic order, and explicit unknown/partial coverage.
-- [ ] Add positive and negative fixtures for every checker rule and tests proving no custom runtime code executes during checks.
+- [x] Add positive and negative fixtures for every checker rule and tests proving no custom runtime code executes during checks.
 
 Exit: all SPEC §11 examples pass or fail as specified. A strict check with unknown coverage cannot pass. Optional values narrow using Liquid semantics. Error locations identify both partial arguments and their declared contracts. No requirement to implement an LSP or TypeScript template-literal parser.
 
@@ -109,7 +109,7 @@ Exit: all SPEC §11 examples pass or fail as specified. A strict check with unkn
 - [x] Provide optional Effect-based runtime context decoding separately from static checking.
 - [x] Add a small CLI for parse/analyze/check/render with stdin or file input, JSON diagnostics, stable exit codes, and the same library APIs.
 - [x] Add end-to-end examples for extraction, declared contracts, Schema validation, custom Effect filters, and project checking.
-- [ ] Verify published-package ESM exports/declarations, browser core imports, peer-dependency bounds, documentation examples, and release contents.
+- [x] Verify published-package ESM exports/declarations, browser core imports, peer-dependency bounds, documentation examples, and release contents.
 
 Exit: users can check a template against a schema-backed contract without rendering it; incompatible data fails explicit runtime validation; unsupported schema shapes remain visible. The CLI produces machine-readable findings without mixing logs into JSON output. README accurately states support and limitations.
 
@@ -135,12 +135,12 @@ Revisit architecture only when a milestone exposes a concrete constraint. Keep f
 
 ## Implementation notes
 
-- `src/` now contains the independent parser, value semantics, Effect/Stream renderer, flow analyzer, project traversal, gradual checker, Schema projection, filesystem adapter, and local CLI.
+- `src/` now contains the independent parser, value semantics, Effect/Stream renderer, flow analyzer, bounded template cache, project traversal, gradual checker, Schema projection, filesystem adapter, and local/project CLI.
 - Typed extension registries are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
-- `render`/`include` supports named arguments and interpolated quoted names; render bindings and layout blocks are implemented. Cache and include flow summaries are still pending.
-- Static analysis reports partial coverage for loop-carried assignments and loop control. The checker refuses to certify these in strict mode. This is the remaining fixed-point work, not an inferred proof of safety.
-- Effect Stream output, Schema decoding/projection, bounded literal project checks, and CLI commands are tested. Project CLI and complete custom-tag contracts are pending.
-- `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, and formatting checks. `pnpm benchmark` provides a reproducible local baseline; no performance regression threshold or cross-engine speed claim has been established.
+- `render`/`include` supports named arguments, `with`/`for`/`as` bindings, and interpolated quoted names; layout/block inheritance, bounded `TemplateCache` revision invalidation, and project flow/layout summaries are implemented.
+- Flow analysis implements bounded two-phase fixed-point loop analysis with origin widening, structured `break`/`continue` control transfers, multi-match `case`/`when` joins, and explicit `builtinTagMetadata`. The gradual checker implements Liquid truthiness/equality guards, branch joins, bounded loop widening, complete built-in filter signatures (with coercion and `default` metadata), and deterministic strict/compatibility diagnostics without executing custom runtime handlers.
+- Effect Stream output, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), and benchmark budget checks (`node scripts/benchmark.mjs --check`) are tested. Custom tag contracts, full pull-driven streaming, and package licensing/publication naming remain open.
+- `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, and formatting checks. `node scripts/benchmark.mjs --check` enforces measured local regression budgets without making cross-engine speed claims.
 
 ## Imported conformance follow-up
 
