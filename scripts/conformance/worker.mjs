@@ -64,6 +64,10 @@ if (engineName === "liquidjs") {
     "jekyllWhere",
     "lenientIf",
     "outputEscape",
+    "dateFormat",
+    "locale",
+    "preserveTimezones",
+    "timezoneOffset",
     "tagDelimiterLeft",
     "tagDelimiterRight",
     "outputDelimiterLeft",
@@ -127,6 +131,12 @@ if (engineName === "liquidjs") {
         jekyllWhere: options.jekyllWhere ?? false,
         lenientIf: options.lenientIf ?? false,
         ...(options.outputEscape ? { outputEscape: options.outputEscape } : {}),
+        ...(options.dateFormat !== undefined ? { dateFormat: options.dateFormat } : {}),
+        ...(options.locale !== undefined ? { locale: options.locale } : {}),
+        ...(options.preserveTimezones !== undefined
+          ? { preserveTimezones: options.preserveTimezones }
+          : {}),
+        ...(options.timezoneOffset !== undefined ? { timezoneOffset: options.timezoneOffset } : {}),
         globals: options.globals ?? {},
         maxOutputBytes: maxBytes,
       }),

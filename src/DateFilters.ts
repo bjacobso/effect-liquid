@@ -1,7 +1,20 @@
-import { Effect } from "effect";
+import { Effect, FiberRef } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
-import type { Filter } from "./Filter.js";
+import type { Filter, Signature } from "./Filter.js";
 import { stringify, type Value } from "./Value.js";
+
+export interface DateOptions {
+  readonly dateFormat?: string;
+  readonly locale?: string | undefined;
+  readonly preserveTimezones?: boolean;
+  readonly timezoneOffset?: number | string | undefined;
+}
+
+export const DEFAULT_DATE_FORMAT = "%A, %B %-e, %Y at %-l:%M %P %z";
+
+export const dateOptionsRef = FiberRef.unsafeMake<DateOptions>({});
+
+const TIMEZONE_PATTERN = /([zZ]|([+-])(\d{2}):?(\d{2}))$/;
 
 const months = [
   "January",
@@ -20,22 +33,15 @@ const months = [
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (value: number | string, width = 2, fill = "0") => String(value).padStart(width, fill);
 
-function parse(value: Value): Date | undefined {
-  if (value === null) return undefined;
-  let milliseconds: number;
-  if (typeof value === "number") milliseconds = value * 1000;
-  else if (typeof value === "string") {
-    if (value === "now" || value === "today") milliseconds = Date.now();
-    else if (/^\d+$/.test(value)) milliseconds = Number(value) * 1000;
-    else milliseconds = Date.parse(value);
-  } else milliseconds = Number.NaN;
-  const date = new Date(milliseconds);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+interface ResolvedDate {
+  readonly instant: Date;
+  readonly display: Date;
+  readonly offset: number;
+  readonly timezoneName: string;
+  readonly locale: string | undefined;
 }
 
-function timezoneOffset(date: Date, timezone: Value | undefined): number {
-  if (typeof timezone === "number") return timezone;
-  if (typeof timezone !== "string") return 0;
+function ianaTimezoneOffset(date: Date, timezone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
@@ -59,13 +65,78 @@ function timezoneOffset(date: Date, timezone: Value | undefined): number {
   return Math.round((date.getTime() - local) / 60_000);
 }
 
-function format(
-  date: Date,
-  pattern: string,
-  offset = 0,
-  timezoneName = "UTC",
-  instant = date,
-): string {
+function resolveTimezone(
+  instant: Date,
+  timezone: Value | undefined,
+): { readonly offset: number; readonly timezoneName: string } {
+  if (typeof timezone === "number") return { offset: timezone, timezoneName: "" };
+  if (typeof timezone === "string")
+    return { offset: ianaTimezoneOffset(instant, timezone), timezoneName: timezone };
+  return { offset: 0, timezoneName: "UTC" };
+}
+
+function resolveDate(
+  value: Value,
+  options: DateOptions,
+  timezoneArg?: Value,
+): ResolvedDate | undefined {
+  if (value === null) return undefined;
+  const locale = options.locale || undefined;
+  const effectiveTimezone = timezoneArg != null ? timezoneArg : options.timezoneOffset;
+
+  let instant: Date;
+  let offset: number;
+  let timezoneName: string;
+
+  if (typeof value === "number") {
+    instant = new Date(value * 1000);
+    if (Number.isNaN(instant.getTime())) return undefined;
+    ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
+  } else if (typeof value === "string") {
+    if (value === "now" || value === "today") {
+      instant = new Date(Date.now());
+      ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
+    } else if (/^\d+$/.test(value)) {
+      instant = new Date(Number(value) * 1000);
+      if (Number.isNaN(instant.getTime())) return undefined;
+      ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
+    } else if (options.preserveTimezones && timezoneArg === undefined) {
+      instant = new Date(Date.parse(value));
+      if (Number.isNaN(instant.getTime())) return undefined;
+      const match = value.match(TIMEZONE_PATTERN);
+      if (match && (match[1] === "Z" || match[1] === "z")) {
+        offset = 0;
+        timezoneName = "";
+      } else if (match?.[2] && match[3] && match[4]) {
+        const sign = match[2];
+        offset =
+          (sign === "+" ? -1 : 1) *
+          (Number.parseInt(match[3], 10) * 60 + Number.parseInt(match[4], 10));
+        timezoneName = "";
+      } else {
+        offset = instant.getTimezoneOffset();
+        timezoneName = offset === 0 ? "UTC" : "";
+      }
+    } else {
+      instant = new Date(Date.parse(value));
+      if (Number.isNaN(instant.getTime())) return undefined;
+      ({ offset, timezoneName } = resolveTimezone(instant, effectiveTimezone));
+    }
+  } else {
+    return undefined;
+  }
+
+  const display = new Date(instant.getTime() - offset * 60_000);
+  return { instant, display, offset, timezoneName, locale };
+}
+
+function formatOffset(offset: number, colon: boolean): string {
+  const abs = Math.abs(offset);
+  return `${offset > 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}${colon ? ":" : ""}${pad(abs % 60)}`;
+}
+
+function format(resolved: ResolvedDate, pattern: string): string {
+  const { display: date, offset, timezoneName, instant, locale } = resolved;
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth();
   const day = date.getUTCDate();
@@ -87,12 +158,20 @@ function format(
           : day % 10 === 3
             ? "rd"
             : "th";
+  const localeName = (options: Intl.DateTimeFormatOptions, fallback: string) =>
+    locale
+      ? new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(date)
+      : fallback;
+  const shortWeekday = localeName({ weekday: "short" }, weekdays[weekday]!.slice(0, 3));
+  const longWeekday = localeName({ weekday: "long" }, weekdays[weekday]!);
+  const shortMonth = localeName({ month: "short" }, months[month]!.slice(0, 3));
+  const longMonth = localeName({ month: "long" }, months[month]!);
   const codes: Record<string, string> = {
-    a: weekdays[weekday]!.slice(0, 3),
-    A: weekdays[weekday]!,
-    b: months[month]!.slice(0, 3),
-    B: months[month]!,
-    h: months[month]!.slice(0, 3),
+    a: shortWeekday,
+    A: longWeekday,
+    b: shortMonth,
+    B: longMonth,
+    h: shortMonth,
     C: String(Math.floor(year / 100)),
     d: String(day),
     e: String(day),
@@ -116,14 +195,14 @@ function format(
     W: String(week(1)),
     y: String(year).slice(-2),
     Y: String(year),
-    z: `${offset <= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(offset) / 60))}${pad(Math.abs(offset) % 60)}`,
+    z: formatOffset(offset, false),
     Z: timezoneName,
     t: "\t",
     n: "\n",
     "%": "%",
-    c: date.toLocaleString("en-US", { timeZone: "UTC" }),
-    x: date.toLocaleDateString("en-US", { timeZone: "UTC" }),
-    X: date.toLocaleTimeString("en-US", { timeZone: "UTC" }),
+    c: date.toLocaleString(locale ?? "en-US", { timeZone: "UTC" }),
+    x: date.toLocaleDateString(locale ?? "en-US", { timeZone: "UTC" }),
+    X: date.toLocaleTimeString(locale ?? "en-US", { timeZone: "UTC" }),
   };
   return pattern.replace(
     /%([-_0^#:]+)?(\d+)?([EO])?(.)/g,
@@ -136,6 +215,8 @@ function format(
     ) => {
       let value = codes[code];
       if (value === undefined) return matched;
+      if (code === "z") value = formatOffset(offset, flags.includes(":"));
+      else if (code === "Z") value = timezoneName || formatOffset(offset, flags.includes(":"));
       if (code === "N" && width) value = value.slice(0, Number(width)).padEnd(Number(width), "0");
       if (flags.includes("^")) value = value.toUpperCase();
       else if (flags.includes("#"))
@@ -160,37 +241,67 @@ function format(
         flags.includes("_") || ("e k l".split(" ").includes(code) && !flags.includes("0"))
           ? " "
           : "0";
-      if (code === "z" && flags.includes(":")) value = `${value.slice(0, 3)}:${value.slice(3)}`;
       return value.padStart(Math.min(size, 1000), fill);
     },
   );
 }
 
-function run(name: string, value: Value, args: readonly Value[]): Value {
-  const date = parse(value);
-  if (!date) return value;
+function run(name: string, value: Value, args: readonly Value[], options: DateOptions): Value {
+  const resolved = resolveDate(value, options, name === "date" ? args[1] : undefined);
+  if (!resolved) return value;
   if (name === "date") {
-    const timezone = args[1];
-    const offset = timezoneOffset(date, timezone);
-    const display = new Date(date.getTime() - offset * 60_000);
     return format(
-      display,
-      args[0] == null ? "%A, %B %-e, %Y at %-l:%M %P %z" : stringify(args[0]),
-      offset,
-      typeof timezone === "string" ? timezone : timezone === undefined ? "UTC" : "",
-      date,
+      resolved,
+      args[0] == null ? (options.dateFormat ?? DEFAULT_DATE_FORMAT) : stringify(args[0]),
     );
   }
-  if (name === "date_to_xmlschema") return format(date, "%Y-%m-%dT%H:%M:%S%:z");
-  if (name === "date_to_rfc822") return format(date, "%a, %d %b %Y %H:%M:%S %z");
+  if (name === "date_to_xmlschema") return format(resolved, "%Y-%m-%dT%H:%M:%S%:z");
+  if (name === "date_to_rfc822") return format(resolved, "%a, %d %b %Y %H:%M:%S %z");
   const monthCode = name === "date_to_string" ? "%b" : "%B";
-  const day = date.getUTCDate();
+  const day = resolved.display.getUTCDate();
   if (args[0] === "ordinal")
     return args[1] === "US"
-      ? format(date, `${monthCode} ${day}%q, %Y`)
-      : format(date, `${day}%q ${monthCode} %Y`);
-  return format(date, `%d ${monthCode} %Y`);
+      ? format(resolved, `${monthCode} ${day}%q, %Y`)
+      : format(resolved, `${day}%q ${monthCode} %Y`);
+  return format(resolved, `%d ${monthCode} %Y`);
 }
+
+const signatures: Record<string, Signature> = {
+  date: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["any", "any"],
+  },
+  date_to_xmlschema: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 0,
+  },
+  date_to_rfc822: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 0,
+  },
+  date_to_string: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["string", "string"],
+  },
+  date_to_long_string: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["string", "string"],
+  },
+};
+
 export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
   "date",
   "date_to_xmlschema",
@@ -200,16 +311,13 @@ export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
 ].map((name) => [
   name,
   {
-    signature: {
-      input: "any",
-      output: "unknown",
-      minArgs: 0,
-      maxArgs: name === "date" ? 2 : name.endsWith("string") ? 2 : 0,
-    },
+    signature: signatures[name]!,
     run: (value, args) =>
-      Effect.try({
-        try: () => run(name, value, args),
-        catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
-      }),
+      Effect.flatMap(FiberRef.get(dateOptionsRef), (options) =>
+        Effect.try({
+          try: () => run(name, value, args, options),
+          catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
+        }),
+      ),
   },
 ]);

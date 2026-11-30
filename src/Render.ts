@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Stream } from "effect";
 import type { Document, Expression, Node } from "./Ast.js";
 import { registry as builtins } from "./Builtins.js";
+import { DEFAULT_DATE_FORMAT, dateOptionsRef } from "./DateFilters.js";
 import {
   BuiltinFilterError,
   FilterFailure,
@@ -30,6 +31,10 @@ export interface Config {
   readonly jekyllWhere: boolean;
   readonly lenientIf: boolean;
   readonly outputEscape: "escape" | "json" | undefined;
+  readonly dateFormat: string;
+  readonly locale: string | undefined;
+  readonly preserveTimezones: boolean;
+  readonly timezoneOffset: number | string | undefined;
   readonly maxSteps: number;
   readonly maxIterations: number;
   readonly maxOutputBytes: number;
@@ -42,6 +47,10 @@ export const defaults: Config = {
   jekyllWhere: false,
   lenientIf: false,
   outputEscape: undefined,
+  dateFormat: DEFAULT_DATE_FORMAT,
+  locale: undefined,
+  preserveTimezones: false,
+  timezoneOffset: undefined,
   maxSteps: 1_000_000,
   maxIterations: 100_000,
   maxOutputBytes: 10_000_000,
@@ -362,6 +371,12 @@ function evaluate<E, R>(
             jekyllWhere: state.config.jekyllWhere,
           })
           .pipe(
+            Effect.locally(dateOptionsRef, {
+              dateFormat: state.config.dateFormat,
+              locale: state.config.locale,
+              preserveTimezones: state.config.preserveTimezones,
+              timezoneOffset: state.config.timezoneOffset,
+            }),
             Effect.mapError(
               (cause) => new FilterFailure({ name: expression.name, cause, span: expression.span }),
             ),
