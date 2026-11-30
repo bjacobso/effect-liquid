@@ -1,6 +1,6 @@
 # Implementation plan
 
-Status: development preview implemented. Checkmarks record delivered work; unchecked items remain roadmap work, not release claims. [SPEC.md](./SPEC.md) defines the intended behavior; [README.md](./README.md) introduces the project.
+Status: M0–M7 technical milestones complete; Release Gate A prepared (MIT licensed, package metadata and README/tarball verified; only `git push` / `npm publish` remain when ready to publish). [SPEC.md](./SPEC.md) defines the intended behavior; [README.md](./README.md) introduces the project.
 
 ## Delivery strategy
 
@@ -56,7 +56,7 @@ Exit: the README render example runs; every claimed subset feature has passing c
 
 Exit: extraction accurately distinguishes locals from possible external inputs. Conditional assignments never incorrectly erase dependencies. Repeated reads remain separate occurrences. Analysis performs no runtime handler calls and makes no claim that every external read is required.
 
-Release gate A remains closed: package license and publication naming remain unresolved. M0–M3 are implemented and tested; publish a preview only after licensing/publication decisions are recorded and README examples are verified for the advertised subset.
+Release gate A prepared: MIT license (`LICENSE`), publish-ready `package.json` metadata, README documentation, and tarball contents are verified; M0–M7 are implemented and tested. Only `git push` and `npm publish` remain when publishing.
 
 ## M4 — Partial templates and project analysis
 
@@ -129,7 +129,7 @@ Before each release, review SPEC/README/API consistency, unresolved high-impact 
 | Limit values and checkpoint frequency | Finite defaults, measured on ordinary and hostile fixtures | M2 |
 | Full host-object compatibility | Plain records first; explicit adapters and recorded deviations | M5 |
 | Strict-check coercion policy | Document per operator/filter; preserve permissive runtime mode | M6 |
-| Package license/publication name | Record deliberately before first publication | Release gate A |
+| Package license/publication name | MIT (`LICENSE`), published as `effect-liquid` (Release Gate A prepared) | Resolved |
 
 Revisit architecture only when a milestone exposes a concrete constraint. Keep formatter, editor recovery, LSP, incremental checking, exact schema inference, bytecode/JIT compilation, and separate packages out of the initial critical path.
 
@@ -139,7 +139,7 @@ Revisit architecture only when a milestone exposes a concrete constraint. Keep f
 - Typed extension registries (`Filter.Registry` and `Tag.TagRegistry`) are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's and custom tag's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
 - `render`/`include`/`layout` support named arguments, `with`/`for`/`as` bindings, `dynamicPartials`, and interpolated quoted names (`{{` and `{%`); layout/block inheritance, nested `{% liquid %}` comment/raw handling, `tablerow` coercion, dynamic bracket-property paths with missing-vs-nil collection semantics, Effect-native `sample`, bounded `TemplateCache` revision invalidation, and project flow/layout summaries are implemented.
 - Flow analysis implements bounded two-phase fixed-point loop analysis with origin widening, structured `break`/`continue` control transfers, multi-match `case`/`when` joins, explicit `builtinTagMetadata`, and custom-tag analysis metadata (with explicit `OpaqueTag` coverage when omitted). The gradual checker implements Liquid truthiness/equality guards, branch joins, bounded loop widening, complete built-in filter signatures (with coercion and `default` metadata), custom-tag check hooks, and deterministic strict/compatibility diagnostics without executing custom runtime handlers.
-- Pull-driven Effect Stream output, Web/Node stream adapters, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), and benchmark budget checks (`node scripts/benchmark.mjs --check`) are tested. Package licensing and publication naming (Release Gate A) remain open.
+- Pull-driven Effect Stream output, Web/Node stream adapters, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), benchmark budget checks (`node scripts/benchmark.mjs --check`), MIT licensing (`LICENSE`), and publish-ready `package.json` metadata are complete and verified. Only `git push` and `npm publish` remain when ready to publish.
 - `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, and formatting checks. `node scripts/benchmark.mjs --check` enforces measured local regression budgets without making cross-engine speed claims.
 
 ## Imported conformance follow-up

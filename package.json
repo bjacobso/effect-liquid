@@ -1,12 +1,31 @@
 {
   "name": "effect-liquid",
   "version": "0.1.0",
-  "private": true,
   "description": "Effect-native Liquid rendering and static analysis",
+  "license": "MIT",
+  "keywords": [
+    "effect",
+    "liquid",
+    "template",
+    "template-engine",
+    "static-analysis",
+    "typecheck",
+    "streaming",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bjacobso/effect-liquid.git"
+  },
+  "homepage": "https://github.com/bjacobso/effect-liquid#readme",
+  "bugs": {
+    "url": "https://github.com/bjacobso/effect-liquid/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
     "dist",
+    "LICENSE",
     "README.md",
     "SPEC.md",
     "CONFORMANCE.json"
