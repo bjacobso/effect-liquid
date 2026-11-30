@@ -101,6 +101,7 @@ export type Node =
       readonly limit?: Expression;
       readonly offset?: Expression;
       readonly reversed: boolean;
+      readonly modifierOrder?: readonly ("offset" | "limit" | "reversed")[];
       readonly body: readonly Node[];
       readonly otherwise: readonly Node[];
       readonly span: Span;

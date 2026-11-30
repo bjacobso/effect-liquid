@@ -179,6 +179,7 @@ class Templates {
         let reversed = false;
         let offsetContinue = false;
         let cols: Expression | undefined;
+        const modifierOrder: ("offset" | "limit" | "reversed")[] = [];
         while (e.pos < e.words.length) {
           if (e.take(",")) {
             if (e.pos === e.words.length || e.peek(",")) e.fail("Unsupported loop option");
@@ -189,12 +190,15 @@ class Templates {
             cols = e.atom();
           } else if (tag === "for" && e.take("reversed")) {
             reversed = true;
+            modifierOrder.push("reversed");
           } else if (e.take("limit")) {
             e.need(":");
             limit = e.atom();
+            modifierOrder.push("limit");
           } else if (e.take("offset")) {
             e.need(":");
             offset = e.atom();
+            modifierOrder.push("offset");
             if (
               offset._tag === "Lookup" &&
               offset.root === "continue" &&
@@ -247,6 +251,7 @@ class Templates {
           ...(limit ? { limit } : {}),
           ...(offset ? { offset } : {}),
           reversed,
+          ...(modifierOrder.length ? { modifierOrder } : {}),
           body,
           otherwise,
           span: end("endfor"),
@@ -328,9 +333,9 @@ class Templates {
         while (e.pos < e.words.length) {
           e.take(",");
           const name = e.name();
-          if ((name === "with" || (name === "for" && tag === "render")) && !e.peek(":")) {
+          if ((name === "with" || name === "for") && !e.peek(":")) {
             const value = e.atom();
-            const alias = tag === "render" && e.take("as") ? e.name() : undefined;
+            const alias = e.take("as") ? e.name() : undefined;
             const binding = { value, ...(alias ? { alias } : {}) };
             if (name === "with") {
               if (withBinding) e.fail("Duplicate with binding");

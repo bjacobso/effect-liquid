@@ -30,6 +30,7 @@ export interface Config {
   readonly strictFilters: boolean;
   readonly jekyllWhere: boolean;
   readonly lenientIf: boolean;
+  readonly orderedFilterParameters: boolean;
   readonly outputEscape: "escape" | "json" | undefined;
   readonly dateFormat: string;
   readonly locale: string | undefined;
@@ -39,6 +40,8 @@ export interface Config {
   readonly maxIterations: number;
   readonly maxOutputBytes: number;
   readonly maxDepth: number;
+  readonly maxRenderMs: number | undefined;
+  readonly maxMemory: number | undefined;
   readonly globals: Readonly<Record<string, Value>>;
 }
 export const defaults: Config = {
@@ -46,6 +49,7 @@ export const defaults: Config = {
   strictFilters: true,
   jekyllWhere: false,
   lenientIf: false,
+  orderedFilterParameters: false,
   outputEscape: undefined,
   dateFormat: DEFAULT_DATE_FORMAT,
   locale: undefined,
@@ -55,6 +59,8 @@ export const defaults: Config = {
   maxIterations: 100_000,
   maxOutputBytes: 10_000_000,
   maxDepth: 64,
+  maxRenderMs: undefined,
+  maxMemory: undefined,
   globals: {},
 };
 export class RenderConfig extends Context.Tag("effect-liquid/RenderConfig")<
@@ -73,6 +79,8 @@ interface State {
   steps: number;
   iterations: number;
   outputBytes: number;
+  memoryAlloc: number;
+  deadline: number | undefined;
   control: "break" | "continue" | undefined;
   depth: number;
   filterDepth: number;
@@ -87,7 +95,28 @@ function tick(state: State, at: Span): Effect.Effect<void, RenderError> {
     return Effect.fail(
       new RenderError({ code: "ResourceLimitExceeded", message: "Work limit exceeded", span: at }),
     );
+  if (state.deadline !== undefined && performance.now() > state.deadline)
+    return Effect.fail(
+      new RenderError({
+        code: "ResourceLimitExceeded",
+        message: "Render time limit exceeded",
+        span: at,
+      }),
+    );
   return state.steps % 256 === 0 ? Effect.yieldNow() : Effect.void;
+}
+function alloc(state: State, count: number, at: Span): Effect.Effect<void, RenderError> {
+  if (state.config.maxMemory === undefined || count <= 0) return Effect.void;
+  state.memoryAlloc += count;
+  if (state.memoryAlloc > state.config.maxMemory)
+    return Effect.fail(
+      new RenderError({
+        code: "ResourceLimitExceeded",
+        message: "Memory limit exceeded",
+        span: at,
+      }),
+    );
+  return Effect.void;
 }
 function get(state: State, name: string): Value | undefined {
   for (let i = state.scopes.length - 1; i >= 0; i--) {
@@ -200,6 +229,7 @@ function evaluate<E, R>(
               span: expression.span,
             }),
           );
+        yield* alloc(state, length, expression.span);
         return Array.from({ length }, (_, i) => from + i);
       }
       case "Binary": {
@@ -381,7 +411,12 @@ function evaluate<E, R>(
               (cause) => new FilterFailure({ name: expression.name, cause, span: expression.span }),
             ),
           );
-        return result === undefined ? undefined : yield* normalize(result, expression.span);
+        if (result === undefined) return undefined;
+        const normalized = yield* normalize(result, expression.span);
+        if (isArray(normalized)) yield* alloc(state, normalized.length, expression.span);
+        else if (typeof normalized === "string")
+          yield* alloc(state, normalized.length, expression.span);
+        return normalized;
       }
     }
   });
@@ -413,6 +448,7 @@ function nodes<E, R>(
                             span: node.span,
                           }),
                         );
+                      yield* alloc(state, text.length, node.span);
                       return text;
                     }),
                   );
@@ -465,6 +501,7 @@ function nodes<E, R>(
                       "",
                       (a, b) => a + b,
                     );
+                    yield* alloc(state, value.length, node.span);
                     state.scopes[2]![node.name] = value;
                     return Stream.empty;
                   }
@@ -531,13 +568,26 @@ function nodes<E, R>(
                           ? Number(yield* ev(node.offset))
                           : 0;
                     const limit = node.limit ? Number(yield* ev(node.limit)) : values.length;
-                    values =
-                      node._tag === "For"
-                        ? values.slice(offset).slice(0, limit)
-                        : values.slice(offset, offset + limit);
-                    if (node._tag === "For")
+                    if (
+                      node._tag === "For" &&
+                      state.config.orderedFilterParameters &&
+                      node.modifierOrder
+                    ) {
+                      for (const mod of node.modifierOrder) {
+                        if (mod === "offset") values = values.slice(offset);
+                        else if (mod === "limit") values = values.slice(0, limit);
+                        else if (mod === "reversed") values = [...values].reverse();
+                      }
                       state.continuations.set(node.key, offset + values.length);
-                    if (node._tag === "For" && node.reversed) values = [...values].reverse();
+                    } else {
+                      values =
+                        node._tag === "For"
+                          ? values.slice(offset).slice(0, limit)
+                          : values.slice(offset, offset + limit);
+                      if (node._tag === "For")
+                        state.continuations.set(node.key, offset + values.length);
+                      if (node._tag === "For" && node.reversed) values = [...values].reverse();
+                    }
                     const cols =
                       node._tag === "TableRow" && node.cols
                         ? Number(stringify(yield* ev(node.cols))) || values.length
@@ -705,7 +755,18 @@ function nodes<E, R>(
                       args[key] = (yield* ev(value)) ?? null;
                     if (node.with)
                       args[node.with.alias ?? name] = (yield* ev(node.with.value)) ?? null;
-                    const items = node.for ? enumerable(yield* ev(node.for.value)) : [null];
+                    let items: readonly Value[];
+                    if (node.for) {
+                      const forValue = yield* ev(node.for.value);
+                      items =
+                        node.mode === "include"
+                          ? isArray(forValue)
+                            ? forValue
+                            : forValue === undefined || forValue === null
+                              ? []
+                              : [forValue]
+                          : enumerable(forValue);
+                    } else items = [null];
                     if (!items.length) return Stream.empty;
                     const loader = yield* TemplateLoader;
                     const source = yield* loader.load(name, node.span.sourceId, node.mode);
@@ -732,6 +793,7 @@ function nodes<E, R>(
                     ).pipe(
                       Stream.flatMap(({ value, index }) =>
                         Stream.suspend(() => {
+                          if (node.mode === "include" && state.control) return Stream.empty;
                           if (node.for) {
                             if (++state.iterations > state.config.maxIterations)
                               return Stream.fail(
@@ -741,10 +803,12 @@ function nodes<E, R>(
                                   span: node.span,
                                 }),
                               );
-                            // The pinned oracle binds an omitted for-alias to the literal key "undefined".
-                            const alias = node.for.alias ?? "undefined";
+                            // For render, the pinned oracle binds an omitted for-alias to the literal key "undefined".
+                            const alias =
+                              node.for.alias ?? (node.mode === "include" ? name : "undefined");
                             args[alias] = value;
-                            args.forloop = loopInfo(index, items.length);
+                            if (node.mode === "render")
+                              args.forloop = loopInfo(index, items.length);
                           }
                           return nodes(document.body, state, registry);
                         }),
@@ -804,6 +868,30 @@ export function renderStream<E = never, R = never>(
             }),
           );
       }
+      if (
+        config.maxRenderMs !== undefined &&
+        (typeof config.maxRenderMs !== "number" ||
+          !Number.isFinite(config.maxRenderMs) ||
+          config.maxRenderMs <= 0)
+      )
+        return yield* Effect.fail(
+          new RenderError({
+            code: "InvalidOperation",
+            message: "Invalid limit: maxRenderMs",
+            span: at,
+          }),
+        );
+      if (
+        config.maxMemory !== undefined &&
+        (!Number.isSafeInteger(config.maxMemory) || config.maxMemory < 1)
+      )
+        return yield* Effect.fail(
+          new RenderError({
+            code: "InvalidOperation",
+            message: "Invalid limit: maxMemory",
+            span: at,
+          }),
+        );
       const value = yield* normalize(context, at);
       const globals = yield* normalize(config.globals, at);
       if (
@@ -832,6 +920,9 @@ export function renderStream<E = never, R = never>(
         steps: 0,
         iterations: 0,
         outputBytes: 0,
+        memoryAlloc: 0,
+        deadline:
+          config.maxRenderMs !== undefined ? performance.now() + config.maxRenderMs : undefined,
         control: undefined,
         depth: 0,
         filterDepth: 0,

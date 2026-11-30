@@ -63,6 +63,10 @@ if (engineName === "liquidjs") {
     "strictVariables",
     "jekyllWhere",
     "lenientIf",
+    "orderedFilterParameters",
+    "parseLimit",
+    "renderLimit",
+    "memoryLimit",
     "outputEscape",
     "dateFormat",
     "locale",
@@ -104,6 +108,7 @@ if (engineName === "liquidjs") {
       Effect.either(
         Liquid.parse(fixture.source, {
           groupedExpressions: options.groupedExpressions ?? false,
+          ...(options.parseLimit !== undefined ? { maxSourceLength: options.parseLimit } : {}),
           ...Object.fromEntries(
             [
               "trimTagLeft",
@@ -130,6 +135,9 @@ if (engineName === "liquidjs") {
         strictVariables: options.strictVariables ?? false,
         jekyllWhere: options.jekyllWhere ?? false,
         lenientIf: options.lenientIf ?? false,
+        orderedFilterParameters: options.orderedFilterParameters ?? false,
+        ...(options.renderLimit !== undefined ? { maxRenderMs: options.renderLimit } : {}),
+        ...(options.memoryLimit !== undefined ? { maxMemory: options.memoryLimit } : {}),
         ...(options.outputEscape ? { outputEscape: options.outputEscape } : {}),
         ...(options.dateFormat !== undefined ? { dateFormat: options.dateFormat } : {}),
         ...(options.locale !== undefined ? { locale: options.locale } : {}),

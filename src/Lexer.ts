@@ -161,19 +161,75 @@ export const lex = (
         const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const openPattern = escapeRegex(tagLeft);
         const closePattern = escapeRegex(tagRight);
-        const endPattern = new RegExp(
-          tag === "comment"
-            ? `${openPattern}(-)?\\s*endcomment\\b(?:(?!${openPattern}|-?${closePattern})[\\s\\S])*?(-)?${closePattern}`
-            : `${openPattern}(-)?\\s*endraw\\s*(-)?${closePattern}`,
-          "g",
-        );
-        endPattern.lastIndex = i;
-        const match = endPattern.exec(text);
-        if (!match)
-          return yield* Effect.fail(
-            new ParseError({ message: `Unclosed ${tag}`, span: span(source.id, open, i) }),
+        if (tag === "comment") {
+          const endCommentPattern = new RegExp(
+            `^${openPattern}(-)?\\s*endcomment\\b(?:(?!${openPattern}|-?${closePattern})[\\s\\S])*?(-)?${closePattern}`,
           );
-        if (tag === "raw") {
+          const rawOpenPattern = new RegExp(`^${openPattern}-?\\s*raw\\s*-?${closePattern}`);
+          const rawEndPattern = new RegExp(
+            `${openPattern}(-)?\\s*endraw\\s*(-)?${closePattern}`,
+            "g",
+          );
+          let matched = false;
+          let closeTrim = false;
+          while (i < text.length) {
+            if (i % 8192 === 0) yield* Effect.yieldNow();
+            if (text.startsWith(tagLeft, i)) {
+              const slice = text.slice(i);
+              const endMatch = endCommentPattern.exec(slice);
+              if (endMatch) {
+                closeTrim = !!endMatch[2];
+                i += endMatch[0].length;
+                matched = true;
+                break;
+              }
+              const rawOpenMatch = rawOpenPattern.exec(slice);
+              if (rawOpenMatch) {
+                const rawStart = i;
+                rawEndPattern.lastIndex = i + rawOpenMatch[0].length;
+                const rawEndMatch = rawEndPattern.exec(text);
+                if (!rawEndMatch)
+                  return yield* Effect.fail(
+                    new ParseError({
+                      message: "Unclosed raw",
+                      span: span(source.id, rawStart, text.length),
+                    }),
+                  );
+                i = rawEndMatch.index + rawEndMatch[0].length;
+                continue;
+              }
+              i += tagLeft.length;
+              continue;
+            }
+            if (text.startsWith(outputLeft, i)) {
+              const outputStart = i;
+              const endOut = text.indexOf(outputRight, i + outputLeft.length);
+              if (endOut < 0)
+                return yield* Effect.fail(
+                  new ParseError({
+                    message: "Unclosed output",
+                    span: span(source.id, outputStart, text.length),
+                  }),
+                );
+              i = endOut + outputRight.length;
+              continue;
+            }
+            i++;
+          }
+          if (!matched)
+            return yield* Effect.fail(
+              new ParseError({ message: "Unclosed comment", span: span(source.id, open, i) }),
+            );
+          trimNext = closeTrim || !!options.trimTagRight;
+          trimBarrier = true;
+        } else {
+          const endPattern = new RegExp(`${openPattern}(-)?\\s*endraw\\s*(-)?${closePattern}`, "g");
+          endPattern.lastIndex = i;
+          const match = endPattern.exec(text);
+          if (!match)
+            return yield* Effect.fail(
+              new ParseError({ message: "Unclosed raw", span: span(source.id, open, i) }),
+            );
           trimNext = trim;
           addText(bodyStart, match.index);
           if (match[1]) {
@@ -181,10 +237,10 @@ export const lex = (
             if (last?.kind === "text")
               tokens[tokens.length - 1] = { ...last, text: trimLeft(last.text) };
           }
+          trimNext = !!match[2] || !!options.trimTagRight;
+          i = match.index + match[0].length;
+          trimBarrier = true;
         }
-        trimNext = !!match[2] || !!options.trimTagRight;
-        i = match.index + match[0].length;
-        trimBarrier = true;
       } else tokens.push({ kind, text: content, offset, span: span(source.id, open, i) });
     }
     return tokens;
