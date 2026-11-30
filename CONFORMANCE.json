@@ -3090,7 +3090,10 @@
       ]
     },
     "jsTruthy": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/jstruthy-filterctx.test.ts"
+      ]
     },
     "dateFormat": {
       "status": "partial",

@@ -11,7 +11,7 @@ import {
   TagFailure,
 } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
-import type { Registry } from "./Filter.js";
+import type { FilterCallContext, Registry } from "./Filter.js";
 import type { DelimiterOptions, WhitespaceOptions } from "./Lexer.js";
 import { parse } from "./Parser.js";
 import type { Source, Span } from "./Source.js";
@@ -38,6 +38,7 @@ export interface Config {
   readonly strictFilters: boolean;
   readonly dynamicPartials: boolean;
   readonly jekyllWhere: boolean;
+  readonly jsTruthy: boolean;
   readonly lenientIf: boolean;
   readonly orderedFilterParameters: boolean;
   readonly outputEscape: "escape" | "json" | undefined;
@@ -59,6 +60,7 @@ export const defaults: Config = {
   strictFilters: true,
   dynamicPartials: true,
   jekyllWhere: false,
+  jsTruthy: false,
   lenientIf: false,
   orderedFilterParameters: false,
   outputEscape: undefined,
@@ -216,6 +218,9 @@ function loopInfo(index: number, length: number, name?: string): Record<string, 
     length,
   };
 }
+function isTruthy(state: State, value: Value | undefined): boolean {
+  return state.config.jsTruthy ? Boolean(value) : truthy(value);
+}
 function equal(a: Value | undefined, b: Value | undefined): boolean {
   if (a == null && b == null) return true;
   if (isArray(a) && isArray(b)) return a.length === b.length && a.every((v, i) => equal(v, b[i]));
@@ -285,7 +290,7 @@ function evaluate<E, R>(
         return value;
       }
       case "Not":
-        return !truthy(yield* evaluate(expression.value, state, registry));
+        return !isTruthy(state, yield* evaluate(expression.value, state, registry));
       case "Range": {
         const from = Number(yield* evaluate(expression.from, state, registry));
         const to = Number(yield* evaluate(expression.to, state, registry));
@@ -305,9 +310,15 @@ function evaluate<E, R>(
       case "Binary": {
         const left = yield* evaluate(expression.left, state, registry);
         if (expression.operator === "and")
-          return truthy(left) && truthy(yield* evaluate(expression.right, state, registry));
+          return (
+            isTruthy(state, left) &&
+            isTruthy(state, yield* evaluate(expression.right, state, registry))
+          );
         if (expression.operator === "or")
-          return truthy(left) || truthy(yield* evaluate(expression.right, state, registry));
+          return (
+            isTruthy(state, left) ||
+            isTruthy(state, yield* evaluate(expression.right, state, registry))
+          );
         const right = yield* evaluate(expression.right, state, registry);
         const eq =
           expression.left._tag === "Special" && expression.right._tag === "Special"
@@ -464,12 +475,20 @@ function evaluate<E, R>(
             ),
           );
         }
+        let cachedScope: Record<string, Value> | undefined;
+        const filterContext: FilterCallContext = {
+          missingArguments,
+          specialArguments,
+          jekyllWhere: state.config.jekyllWhere,
+          jsTruthy: state.config.jsTruthy,
+          get: (name: string) => get(state, name),
+          get scope(): Readonly<Record<string, Value>> {
+            cachedScope ??= snapshotScope(state);
+            return cachedScope;
+          },
+        };
         const result = yield* filter
-          .run(input, args, named, {
-            missingArguments,
-            specialArguments,
-            jekyllWhere: state.config.jekyllWhere,
-          })
+          .run(input, args, named, filterContext)
           .pipe(
             Effect.mapError(
               (cause) => new FilterFailure({ name: expression.name, cause, span: expression.span }),
@@ -684,7 +703,8 @@ function nodes<EF, RF, ET, RT>(
                   case "If": {
                     for (const branch of node.branches)
                       if (
-                        truthy(
+                        isTruthy(
+                          state,
                           yield* state.config.lenientIf
                             ? evaluateLenient(branch.condition, state, registry)
                             : ev(branch.condition),

@@ -26,6 +26,9 @@ export interface FilterCallContext {
   readonly missingArguments: readonly boolean[];
   readonly specialArguments: readonly ("empty" | "blank" | undefined)[];
   readonly jekyllWhere: boolean;
+  readonly jsTruthy?: boolean;
+  readonly get?: (name: string) => Value | undefined;
+  readonly scope?: Readonly<Record<string, Value>>;
 }
 export interface NativeFilter<E = never, R = never> {
   readonly run: (

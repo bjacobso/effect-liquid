@@ -62,6 +62,7 @@ if (engineName === "liquidjs") {
     "strictFilters",
     "strictVariables",
     "jekyllWhere",
+    "jsTruthy",
     "lenientIf",
     "orderedFilterParameters",
     "parseLimit",
@@ -87,7 +88,6 @@ if (engineName === "liquidjs") {
     "greedy",
   ]);
   const equivalentDefaults = {
-    jsTruthy: false,
     ownPropertyOnly: true,
     dynamicPartials: true,
     relativeReference: true,
@@ -134,6 +134,7 @@ if (engineName === "liquidjs") {
         strictFilters: options.strictFilters ?? false,
         strictVariables: options.strictVariables ?? false,
         jekyllWhere: options.jekyllWhere ?? false,
+        jsTruthy: options.jsTruthy ?? false,
         lenientIf: options.lenientIf ?? false,
         orderedFilterParameters: options.orderedFilterParameters ?? false,
         ...(options.renderLimit !== undefined ? { maxRenderMs: options.renderLimit } : {}),
