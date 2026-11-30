@@ -136,6 +136,7 @@
     "lint": "oxlint --deny-warnings src test scripts",
     "lint:fix": "pnpm lint --fix",
     "check": "pnpm typecheck && pnpm test && pnpm lint && pnpm format:check",
+    "prepublishOnly": "pnpm check",
     "benchmark": "pnpm build && node scripts/benchmark.mjs",
     "conformance:inventory": "pnpm build && node scripts/conformance.mjs",
     "conformance": "pnpm build && node scripts/conformance/run.mjs",
@@ -146,10 +147,10 @@
     "conformance:import": "node scripts/conformance/import.mjs"
   },
   "dependencies": {
-    "@effect/platform": "0.97.2"
+    "@effect/platform": "^0.97.2",
+    "@effect/platform-node": "^0.108.2"
   },
   "devDependencies": {
-    "@effect/platform-node": "0.108.2",
     "@types/node": "22.15.30",
     "effect": "3.22.2",
     "esbuild": "0.25.5",
