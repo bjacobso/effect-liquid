@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { Filter, Signature } from "./Filter.js";
-import { isArray, stringify, type Value } from "./Value.js";
+import { hostString, isArray, numeric, stringify, type Value } from "./Value.js";
 
 const entries: [string, Filter<BuiltinFilterError>][] = [];
 const define = (
@@ -10,11 +10,30 @@ const define = (
   minArgs = 0,
   maxArgs = minArgs,
   output: Signature["output"] = "string",
+  extra: Partial<Pick<Signature, "argument" | "positionalArguments" | "coercion">> = {},
 ) => {
+  const positionalArguments =
+    extra.positionalArguments ??
+    (maxArgs > 0 ? Array.from({ length: maxArgs }, () => "string" as const) : undefined);
+  const argument =
+    extra.argument ??
+    (positionalArguments?.every((kind) => kind === "string") ? "string" : undefined);
+  const coercion = extra.coercion ?? {
+    input: "string" as const,
+    ...(maxArgs > 0 ? { arguments: Array.from({ length: maxArgs }, () => "string" as const) } : {}),
+  };
   entries.push([
     name,
     {
-      signature: { input: "any", output, minArgs, maxArgs },
+      signature: {
+        input: "any",
+        output,
+        minArgs,
+        maxArgs,
+        ...(argument ? { argument } : {}),
+        ...(positionalArguments ? { positionalArguments } : {}),
+        coercion,
+      },
       run: (value, args) => Effect.sync(() => run(value, args)),
     },
   ]);
@@ -24,7 +43,8 @@ const text = (
   run: (value: string, args: readonly Value[]) => string,
   min = 0,
   max = min,
-) => define(name, (value, args) => run(stringify(value), args), min, max);
+  extra?: Partial<Pick<Signature, "argument" | "positionalArguments" | "coercion">>,
+) => define(name, (value, args) => run(stringify(value), args), min, max, "string", extra);
 
 text("upcase", (value) => value.toUpperCase());
 text("downcase", (value) => value.toLowerCase());
@@ -33,7 +53,15 @@ for (const name of ["append", "prepend"] as const)
   entries.push([
     name,
     {
-      signature: { input: "any", output: "string", minArgs: 1, maxArgs: 1 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 1,
+        maxArgs: 1,
+        argument: "string",
+        positionalArguments: ["string"],
+        coercion: { input: "string", arguments: ["string"] },
+      },
       run: (value, args) =>
         args.length === 0
           ? Effect.fail(new BuiltinFilterError({ message: `${name} expect 2 arguments` }))
@@ -99,12 +127,18 @@ text("strip_newlines", (value) => value.replace(/\r?\n/g, ""));
 text("newline_to_br", (value) => value.replace(/\r?\n/g, "<br />\n"));
 text("normalize_whitespace", (value) => value.replace(/\s+/g, " "));
 text("squish", (value) => value.replace(/\s+/g, " ").trim());
-const hostString = (value: Value): string =>
-  isArray(value) ? value.map(hostString).join(",") : stringify(value);
 entries.push([
   "array_to_sentence_string",
   {
-    signature: { input: "array", output: "unknown", minArgs: 0, maxArgs: 1 },
+    signature: {
+      input: "array",
+      output: "unknown",
+      minArgs: 0,
+      maxArgs: 1,
+      argument: "string",
+      positionalArguments: ["string"],
+      coercion: { input: "none", arguments: ["string"] },
+    },
     run: (value, args) =>
       !isArray(value)
         ? Effect.fail(
@@ -125,14 +159,6 @@ entries.push([
           }),
   },
 ]);
-const numeric = (value: Value | undefined) =>
-  Number(
-    value == null
-      ? 0
-      : typeof value === "number" || typeof value === "boolean"
-        ? value
-        : hostString(value),
-  );
 define(
   "truncate",
   (value, args) => {
@@ -144,6 +170,10 @@ define(
   0,
   2,
   "unknown",
+  {
+    positionalArguments: ["number", "string"],
+    coercion: { input: "string", arguments: ["number", "string"] },
+  },
 );
 text(
   "truncatewords",
@@ -156,6 +186,10 @@ text(
   },
   0,
   2,
+  {
+    positionalArguments: ["number", "string"],
+    coercion: { input: "string", arguments: ["number", "string"] },
+  },
 );
 define(
   "number_of_words",
@@ -180,6 +214,11 @@ define(
   0,
   1,
   "number",
+  {
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "string", arguments: ["none"] },
+  },
 );
 
 text("strip_html", (source) => {

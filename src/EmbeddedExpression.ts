@@ -22,6 +22,12 @@ export function embeddedExpression(text: string, at: Span, groupedExpressions = 
           root: expression.root,
           segments: expression.segments.map(visit),
         };
+      case "SelfLookup":
+        return {
+          ...base,
+          _tag: "SelfLookup",
+          segments: expression.segments.map(visit),
+        };
       case "Range":
         return { ...base, _tag: "Range", from: visit(expression.from), to: visit(expression.to) };
       case "Binary":

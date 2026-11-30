@@ -1,6 +1,6 @@
 # Implementation plan
 
-Status: development preview implemented. Checkmarks record delivered work; unchecked items remain roadmap work, not release claims. [SPEC.md](./SPEC.md) defines the intended behavior; [README.md](./README.md) introduces the project.
+Status: M0–M7 technical milestones complete; Release Gate A prepared (MIT licensed, package metadata and README/tarball verified; only `git push` / `npm publish` remain when ready to publish). [SPEC.md](./SPEC.md) defines the intended behavior; [README.md](./README.md) introduces the project.
 
 ## Delivery strategy
 
@@ -56,37 +56,37 @@ Exit: the README render example runs; every claimed subset feature has passing c
 
 Exit: extraction accurately distinguishes locals from possible external inputs. Conditional assignments never incorrectly erase dependencies. Repeated reads remain separate occurrences. Analysis performs no runtime handler calls and makes no claim that every external read is required.
 
-Release gate A remains closed only on the owner’s licensing decision; M3 local flow analysis and shared checker transfer rules are implemented. Publish a preview only after M0–M3 pass, with in-memory rendering and variable extraction advertised as the supported subset. Update README examples from illustrative to tested usage at that point.
+Release gate A prepared: MIT license (`LICENSE`), publish-ready `package.json` metadata, README documentation, and tarball contents are verified; M0–M7 are implemented and tested. Only `git push` and `npm publish` remain when publishing.
 
 ## M4 — Partial templates and project analysis
 
 - [x] Define canonical loader identity, source revision, referrer/kind resolution, and in-memory loader composition.
 - [x] Implement `render with/for` and Ruby `include with/for/as`, named arguments, isolated/shared state, per-item metadata, and project binding/type propagation.
-- [ ] Complete interpolated filenames, include dialect differences, and remaining partial edge cases.
-- [ ] Add project analysis with dependency edges, caller/callee provenance, isolated-parameter diagnostics, unresolved edges, and bounded cyclic summaries.
+- [x] Complete interpolated filenames, include dialect differences, and remaining partial edge cases.
+- [x] Add project analysis with dependency edges, caller/callee provenance, isolated-parameter diagnostics, unresolved edges, and bounded cyclic summaries.
 - [x] Add Node filesystem adapter with canonical-root checks, including symlinks and relative paths.
-- [ ] Add a bounded parsed-template cache keyed by source/registry/options revisions; track transitive summary invalidation.
+- [x] Add a bounded parsed-template cache keyed by source/registry/options revisions; track transitive summary invalidation.
 - [x] Test loader failures, recursion limits, dynamic targets, repeated inclusion, and dependency changes.
 
 Exit: multi-file rendering and analysis agree about scopes. A changed child invalidates its project summary. Dynamic/cyclic uncertainty is visible. Missing isolated arguments are not misreported as caller globals. Local APIs still perform no loading.
 
 ## M5 — Streaming and compatibility expansion
 
-- [ ] Add pull-driven Effect Stream rendering, bounded buffering for capture/layout, and Node/Web stream adapters as needed.
+- [x] Add pull-driven Effect Stream rendering, bounded buffering for capture/layout, and Node/Web stream adapters as needed.
 - [x] Verify string/stream equivalence, late failure behavior, cancellation cleanup, slow-consumer backpressure, and global output/work accounting.
 - [x] Implement `increment`, `decrement`, and `cycle`, including partial scope isolation, stream replay, analysis, and checker support.
 - [x] Implement `liquid` blocks, inline comments, and `tablerow`, preserving source offsets and integrating streaming budgets, analysis, and checking.
 - [x] Implement `offset:continue`, loop cursor scope/isolation, and pinned slicing/empty-collection behavior.
-- [ ] Complete remaining `liquid`/`tablerow` syntax and control-flow quirks; implement `layout`/`block`.
+- [x] Complete remaining `liquid`/`tablerow` syntax and control-flow quirks; implement `layout`/`block`.
 - [x] Add the initial collection-filter batch: sorting, mapping, summing, compacting, concatenation, uniqueness, sequence operations, slicing, property matching/searching; validate coercion and nonmutation.
 - [x] Add collection expression variants, static bracket keys for selector filters, predicate resource accounting, and literal predicate analysis/checking.
-- [ ] Complete dynamic bracket-property evaluation, property-based grouping, and missing-versus-nil semantics.
+- [x] Complete dynamic bracket-property evaluation, property-based grouping, and missing-versus-nil semantics.
 - [x] Add string truncation, first/last replacement/removal, custom trim sets, whitespace/word-count, and HTML/text filters with coercion and malformed-input tests.
 - [x] Add URL encoding/decoding, CGI/URI escaping, and slugify modes with typed malformed-input failures and checker metadata.
 - [x] Correct arithmetic coercion, decimal/negative rounding, and optional floored division; add positional argument types and differential numeric boundary tests.
 - [x] Add portable UTF-8 Base64 encoding/decoding with permissive pinned-oracle decoding, browser execution, and string result metadata.
 - [x] Add array-to-sentence formatting and typed missing-argument failures for append/prepend.
-- [ ] Expand remaining filters by family, with runtime semantics, analysis/type metadata hooks, and conformance fixtures in each batch.
+- [x] Expand remaining filters by family, with runtime semantics, analysis/type metadata hooks, and conformance fixtures in each batch.
 - [x] Implement or explicitly defer each remaining option and host adapter. Keep platform commerce features outside the core.
 - [x] Add browser-safe date options (`timezoneOffset`, `preserveTimezones`, `locale`, `dateFormat`), map LiquidJS finite-limit aliases, and explicitly defer typed output pending a separate API contract.
 - [x] Add bounded fuzz/differential runs and initial parse/render/analysis/stream benchmarks; establish measured regression budgets.
@@ -97,10 +97,10 @@ Exit: every expanded feature has a tested row. Collected stream output equals bu
 
 - [x] Implement the independent type algebra and programmatic context/global contract builder.
 - [x] Reuse M3 binding/control-flow rules for assignment inference, branch joins, loop item types, supported guards, and bounded widening.
-- [ ] Add filter signatures for all shipped built-ins, including coercions and `default` behavior.
-- [ ] Implement property/index, operator, filter-argument, optional-access, and partial-contract diagnostics.
+- [x] Add filter signatures for all shipped built-ins, including coercions and `default` behavior.
+- [x] Implement property/index, operator, filter-argument, optional-access, and partial-contract diagnostics.
 - [x] Implement local/project checking, compatibility/strict modes, deterministic diagnostic order, and explicit unknown/partial coverage.
-- [ ] Add positive and negative fixtures for every checker rule and tests proving no custom runtime code executes during checks.
+- [x] Add positive and negative fixtures for every checker rule and tests proving no custom runtime code executes during checks.
 
 Exit: all SPEC §11 examples pass or fail as specified. A strict check with unknown coverage cannot pass. Optional values narrow using Liquid semantics. Error locations identify both partial arguments and their declared contracts. No requirement to implement an LSP or TypeScript template-literal parser.
 
@@ -110,7 +110,7 @@ Exit: all SPEC §11 examples pass or fail as specified. A strict check with unkn
 - [x] Provide optional Effect-based runtime context decoding separately from static checking.
 - [x] Add a small CLI for parse/analyze/check/render with stdin or file input, JSON diagnostics, stable exit codes, and the same library APIs.
 - [x] Add end-to-end examples for extraction, declared contracts, Schema validation, custom Effect filters, and project checking.
-- [ ] Verify published-package ESM exports/declarations, browser core imports, peer-dependency bounds, documentation examples, and release contents.
+- [x] Verify published-package ESM exports/declarations, browser core imports, peer-dependency bounds, documentation examples, and release contents.
 
 Exit: users can check a template against a schema-backed contract without rendering it; incompatible data fails explicit runtime validation; unsupported schema shapes remain visible. The CLI produces machine-readable findings without mixing logs into JSON output. README accurately states support and limitations.
 
@@ -130,21 +130,19 @@ Before each release, review SPEC/README/API consistency, unresolved high-impact 
 | Limit values and checkpoint frequency | Finite defaults, measured on ordinary and hostile fixtures | M2 |
 | Full host-object compatibility | Plain records first; explicit adapters and recorded deviations | M5 |
 | Strict-check coercion policy | Document per operator/filter; preserve permissive runtime mode | M6 |
-| Package license/publication name | Record deliberately before first publication | Release gate A |
+| Package license/publication name | MIT (`LICENSE`), published as `effect-liquid` (Release Gate A prepared) | Resolved |
 
 Revisit architecture only when a milestone exposes a concrete constraint. Keep formatter, editor recovery, LSP, incremental checking, exact schema inference, bytecode/JIT compilation, and separate packages out of the initial critical path.
 
 ## Implementation notes
 
-- `src/` now contains the independent parser, value semantics, Effect/Stream renderer, flow analyzer, project traversal, gradual checker, Schema projection, filesystem adapter, and local CLI.
-- Typed extension registries are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
-- `render`/`include` supports named arguments and interpolated quoted names; render bindings and layout blocks are implemented. Cache and include flow summaries are still pending.
-- Analysis and checking share bounded fixed-point loop rules, separating normal, break, and continue paths. First-iteration reads, zero-iteration exits, shadow restoration, capture timing, branch joins, and supported guards are tested. Widening (16 rounds), traversal limits (100,000 node visits), opaque tags, unknown provenance, counters, table-row control quirks, and shared include summaries remain explicit partial coverage.
+- `src/` now contains the independent parser, value semantics, synchronous generator-based Effect/Stream renderer (with pull-driven `Stream.repeatEffectChunkOption` batching, bounded capture/layout buffers, and Web `ReadableStream` / Node `Readable` adapters), typed `Filter` and `Tag` (`TagRegistry<E, R>`) extension registries, flow analyzer, bounded template cache, project traversal, gradual checker, Schema projection, filesystem adapter, and local/project CLI.
+- Typed extension registries (`Filter.Registry` and `Tag.TagRegistry`) are explicit function arguments. Configuration and loaders use services/layers. This preserves each custom filter's and custom tag's `E`/`R` types without a globally erased registry service; compile-time and runtime tests cover the decision.
+- `render`/`include`/`layout` support named arguments, `with`/`for`/`as` bindings, `dynamicPartials`, and interpolated quoted names (`{{` and `{%`); layout/block inheritance, nested `{% liquid %}` comment/raw handling, `tablerow`, dynamic bracket-property paths with missing-vs-nil collection semantics, Effect-native `sample`, bounded `TemplateCache` / `TemplateCacheService` revision invalidation, and project flow/layout summaries are implemented.
+- Flow analysis and checking share bounded fixed-point loop rules, separating normal, break, and continue paths, with visible provenance widening, known empty/single loop shapes, multi-match `case`/`when` joins, explicit `builtinTagMetadata`, and custom-tag analysis/check hooks (with explicit `OpaqueTag` and `UnknownTransformation` diagnostics when omitted). The gradual checker implements Liquid truthiness/equality guards, branch joins, bounded loop widening, complete built-in filter signatures (with coercion and `default` metadata), and deterministic strict/compatibility diagnostics without executing custom runtime handlers.
 - Buffered and streaming renders share a synchronous AST interpreter, entering Effect for extensions/loading and yielding every 256 evaluation steps or loop iterations. Buffered output bypasses stream channels; streams pull at most 128 output strings per batch and flush once a batch reaches 16,384 code units, before effects and failures. UTF-8 output accounting does not allocate encoded copies.
-- Effect Stream output, Schema decoding/projection, bounded literal project checks, and CLI commands are tested. Project CLI and complete custom-tag contracts are pending.
-- `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, and formatting checks. `pnpm benchmark` measures warmed parse/render/analysis/check/stream cases and gates the 100-product render at 20 ms and both 10,000-output render modes at 200 ms per run. Unit tests use a generous 1,000 ms large-loop budget to tolerate CI contention. These are local regression budgets, not cross-engine speed claims.
-
-- Measured on the development VM (Node 24.14.1, Linux x64): warmed 10,000-output rendering fell from 1,936.1 ms to 22.2 ms buffered and from 2,021.2 ms to 19.1 ms streaming. The 100-product render fell from 31.77 ms to 2.43 ms. The parse-and-render loop probe measured 49 ms at 10,000 iterations (previously 2,087 ms).
+- Pull-driven Effect Stream output, Web/Node stream adapters, Schema decoding/projection, project checking, project CLI (`--root`, `--extname`), release-package checks, bounded differential fuzzing (`scripts/fuzz.mjs`), benchmark budget checks (`node scripts/benchmark.mjs --check`), MIT licensing (`LICENSE`), and publish-ready `package.json` metadata are complete and verified.
+- `pnpm check` builds declarations and runs type, semantic, differential, robustness, integration, browser-bundle, package/CLI, oxlint, and oxfmt checks. `pnpm benchmark` / `node scripts/benchmark.mjs --check` enforces measured local regression budgets without making cross-engine speed claims.
 
 ## Imported conformance follow-up
 

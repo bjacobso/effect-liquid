@@ -84,6 +84,7 @@ it("rejects unsafe loop-carried assignments with complete coverage", async () =>
   );
   expect(result.coverage).toBe("complete");
   expect(result.passed).toBe(false);
+  expect(result.diagnostics.some((d) => d.code === "FilterInput")).toBe(true);
 });
 it("rejects duplicate named arguments explicitly", async () => {
   for (const source of [

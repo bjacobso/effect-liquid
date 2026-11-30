@@ -2,8 +2,19 @@ import { Effect } from "effect";
 import type { Document, Expression, Node, PartialBinding } from "./Ast.js";
 import { ParseError } from "./Diagnostic.js";
 import { Expressions } from "./ExpressionParser.js";
-import { delimiterKeys, lex, type ParseOptions, type Token, whitespaceKeys } from "./Lexer.js";
+import {
+  delimiterKeys,
+  type ParseOptions as LexerParseOptions,
+  lex,
+  type Token,
+  whitespaceKeys,
+} from "./Lexer.js";
 import { make, type Source, span } from "./Source.js";
+import type { AnyTagRegistry } from "./Tag.js";
+
+export interface ParseOptions extends LexerParseOptions {
+  readonly tags?: AnyTagRegistry;
+}
 
 class Templates {
   pos = 0;
@@ -12,12 +23,13 @@ class Templates {
     readonly maxDepth: number,
     readonly budget: { remaining: number },
     readonly groupedExpressions = false,
+    readonly tags?: AnyTagRegistry,
   ) {}
   tag() {
     const t = this.tokens[this.pos];
     return t?.kind === "tag" ? t.text.trim().split(/\s/)[0] : undefined;
   }
-  *body(stops: readonly string[] = [], depth = 0, loop = false): Generator<void, Node[]> {
+  *body(stops: readonly string[] = [], depth = 0): Generator<void, Node[]> {
     const nodes: Node[] = [];
     while (this.pos < this.tokens.length && !stops.includes(this.tag() ?? "")) {
       yield;
@@ -50,7 +62,8 @@ class Templates {
           this.maxDepth,
           this.budget,
           this.groupedExpressions,
-        ).body([], depth + 1, loop);
+          this.tags,
+        ).body([], depth + 1);
         for (const node of nested) nodes.push(node);
         continue;
       }
@@ -63,17 +76,27 @@ class Templates {
         continue;
       }
       if (t.kind === "tag" && t.text.trim() === "comment") {
-        while (this.pos < this.tokens.length && this.tag() !== "endcomment") {
-          this.pos++;
+        let commentDepth = 1;
+        while (this.pos < this.tokens.length && commentDepth > 0) {
+          const current = this.tokens[this.pos++]!;
+          const trimmed = current.kind === "tag" ? current.text.trim() : "";
+          const currentTag = trimmed ? trimmed.split(/\s/)[0] : undefined;
+          if (trimmed === "raw") {
+            while (this.pos < this.tokens.length && this.tag() !== "endraw") {
+              this.pos++;
+              yield;
+            }
+            if (this.pos === this.tokens.length)
+              throw new ParseError({ message: "Unclosed raw", span: current.span });
+            this.pos++;
+          } else if (trimmed === "comment") commentDepth++;
+          else if (currentTag === "endcomment") commentDepth--;
           yield;
         }
-        if (this.pos === this.tokens.length)
-          throw new ParseError({ message: "Unclosed comment", span: t.span });
-        this.pos++;
+        if (commentDepth > 0) throw new ParseError({ message: "Unclosed comment", span: t.span });
         continue;
       }
       const e = new Expressions(t, this.maxDepth, this.groupedExpressions);
-      if (depth > this.maxDepth) e.fail("Template nesting limit exceeded");
       if (t.kind === "output") {
         const expression = e.pipeline();
         e.done();
@@ -122,14 +145,14 @@ class Templates {
       } else if (tag === "capture") {
         const name = e.words[e.pos]?.quoted ? e.words[e.pos++]!.text : e.name();
         e.done();
-        const body = yield* this.body(["endcapture"], depth + 1, loop);
+        const body = yield* this.body(["endcapture"], depth + 1);
         nodes.push({ _tag: "Capture", name, body, span: end("endcapture") });
       } else if (tag === "if" || tag === "unless") {
         let condition = e.condition();
         e.done();
         if (tag === "unless") condition = { _tag: "Not", value: condition, span: condition.span };
         const branches = [
-          { condition, body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop) },
+          { condition, body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1) },
         ];
         while (this.tag() === "elsif") {
           const b = new Expressions(
@@ -142,7 +165,7 @@ class Templates {
           b.done();
           branches.push({
             condition,
-            body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop),
+            body: yield* this.body(["elsif", "else", `end${tag}`], depth + 1),
           });
         }
         let otherwise: Node[] = [];
@@ -154,11 +177,11 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["elsif", "else", `end${tag}`], depth + 1, loop);
+          otherwise = yield* this.body(["elsif", "else", `end${tag}`], depth + 1);
           if (tag === "unless") {
             while (this.tag() === "else" || this.tag() === "elsif") {
               this.pos++;
-              yield* this.body(["elsif", "else", "endunless"], depth + 1, loop);
+              yield* this.body(["elsif", "else", "endunless"], depth + 1);
             }
           } else {
             const unexpected = this.tag();
@@ -179,6 +202,7 @@ class Templates {
         let reversed = false;
         let offsetContinue = false;
         let cols: Expression | undefined;
+        const modifierOrder: ("offset" | "limit" | "reversed")[] = [];
         while (e.pos < e.words.length) {
           if (e.take(",")) {
             if (e.pos === e.words.length || e.peek(",")) e.fail("Unsupported loop option");
@@ -189,12 +213,15 @@ class Templates {
             cols = e.atom();
           } else if (tag === "for" && e.take("reversed")) {
             reversed = true;
+            modifierOrder.push("reversed");
           } else if (e.take("limit")) {
             e.need(":");
             limit = e.atom();
+            modifierOrder.push("limit");
           } else if (e.take("offset")) {
             e.need(":");
             offset = e.atom();
+            modifierOrder.push("offset");
             if (
               offset._tag === "Lookup" &&
               offset.root === "continue" &&
@@ -207,7 +234,7 @@ class Templates {
           } else e.fail("Unsupported loop option");
         }
         if (tag === "tablerow") {
-          const body = yield* this.body(["endtablerow"], depth + 1, true);
+          const body = yield* this.body(["endtablerow"], depth + 1);
           nodes.push({
             _tag: "TableRow",
             name,
@@ -221,7 +248,7 @@ class Templates {
           });
           continue;
         }
-        const body = yield* this.body(["else", "endfor"], depth + 1, true);
+        const body = yield* this.body(["else", "endfor"], depth + 1);
         let otherwise: Node[] = [];
         if (this.tag() === "else") {
           const b = new Expressions(
@@ -231,7 +258,7 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["endfor"], depth + 1, true);
+          otherwise = yield* this.body(["endfor"], depth + 1);
         }
         const collectionText = t.text.slice(
           collection.span.start - t.offset,
@@ -247,6 +274,7 @@ class Templates {
           ...(limit ? { limit } : {}),
           ...(offset ? { offset } : {}),
           reversed,
+          ...(modifierOrder.length ? { modifierOrder } : {}),
           body,
           otherwise,
           span: end("endfor"),
@@ -254,7 +282,7 @@ class Templates {
       } else if (tag === "case") {
         const expression = e.atom();
         e.done();
-        const leading = yield* this.body(["when", "else", "endcase"], depth + 1, loop);
+        const leading = yield* this.body(["when", "else", "endcase"], depth + 1);
         if (leading.some((n) => n._tag !== "Text" || n.value.trim()))
           e.fail("Only whitespace is allowed before when");
         const branches: { values: Expression[]; body: Node[] }[] = [];
@@ -270,7 +298,7 @@ class Templates {
           b.done();
           branches.push({
             values,
-            body: yield* this.body(["when", "else", "endcase"], depth + 1, loop),
+            body: yield* this.body(["when", "else", "endcase"], depth + 1),
           });
         }
         let otherwise: Node[] = [];
@@ -282,13 +310,13 @@ class Templates {
           );
           b.need("else");
           b.done();
-          otherwise = yield* this.body(["else", "when", "endcase"], depth + 1, loop);
+          otherwise = yield* this.body(["else", "when", "endcase"], depth + 1);
           let elseCount = 1;
           while (this.tag() === "else" || this.tag() === "when") {
             const tag = this.tag();
             this.pos++;
             if (tag === "else") elseCount++;
-            const body = yield* this.body(["else", "when", "endcase"], depth + 1, loop);
+            const body = yield* this.body(["else", "when", "endcase"], depth + 1);
             if (tag === "when" && elseCount === 1) otherwise.push(...body);
           }
         }
@@ -299,7 +327,7 @@ class Templates {
       } else if (tag === "block") {
         const name = e.pos < e.words.length ? e.name() : "";
         e.done();
-        const body = yield* this.body(["endblock"], depth + 1, loop);
+        const body = yield* this.body(["endblock"], depth + 1);
         nodes.push({ _tag: "Block", name, body, span: end("endblock") });
       } else if (tag === "layout") {
         const template = e.take("none") ? undefined : e.atom(false);
@@ -312,7 +340,7 @@ class Templates {
           args[name] = e.atom();
         }
         e.done();
-        const body = yield* this.body([], depth + 1, loop);
+        const body = yield* this.body([], depth + 1);
         nodes.push({
           _tag: "Layout",
           ...(template ? { template } : {}),
@@ -380,7 +408,38 @@ class Templates {
         });
       } else if (tag === "raw" || tag === "comment") {
         e.fail(`Invalid ${tag} syntax`);
-      } else e.fail(`Unsupported tag '${tag}'`);
+      } else {
+        const custom = this.tags?.tags.get(tag);
+        if (!custom) throw e.fail(`Unsupported tag '${tag}'`);
+        const afterTag = e.words[0]!.end;
+        const rawSlice = t.text.slice(afterTag);
+        const leadingWs = rawSlice.length - rawSlice.trimStart().length;
+        const rawArgs = rawSlice.trim();
+        const argsStart = t.offset + afterTag + leadingWs;
+        const argsSpan = span(t.span.sourceId, argsStart, argsStart + rawArgs.length);
+        if (custom.kind === "inline") {
+          nodes.push({
+            _tag: "CustomTag",
+            name: tag,
+            kind: "inline",
+            rawArgs,
+            argsSpan,
+            span: t.span,
+          });
+        } else {
+          const endName = `end${tag}`;
+          const body = yield* this.body([endName], depth + 1);
+          nodes.push({
+            _tag: "CustomTag",
+            name: tag,
+            kind: "block",
+            rawArgs,
+            argsSpan,
+            body,
+            span: end(endName),
+          });
+        }
+      }
     }
     return nodes;
   }
@@ -390,8 +449,9 @@ export const parse = (
   options: ParseOptions = {},
 ): Effect.Effect<Document, ParseError> =>
   Effect.gen(function* () {
+    const { tags, ...lexOptions } = options;
     const source = typeof input === "string" ? make(input) : input;
-    const tokens = yield* lex(source, options);
+    const tokens = yield* lex(source, lexOptions);
     const iterator = new Templates(
       tokens,
       Math.min(options.maxDepth ?? 128, 256),
@@ -399,6 +459,7 @@ export const parse = (
         remaining: (options.maxTokens ?? 100_000) - tokens.length,
       },
       options.groupedExpressions,
+      tags,
     ).body();
     let result: IteratorResult<void, Node[]>;
     do {
@@ -442,4 +503,3 @@ export const parse = (
         : {}),
     };
   }).pipe(Effect.withSpan("liquid.parse"));
-export type { ParseOptions } from "./Lexer.js";

@@ -1,3 +1,5 @@
+import { Function as Fn } from "effect";
+
 export type Type =
   | { readonly _tag: "Unknown" | "Never" | "Nil" | "Missing" | "String" | "Number" | "Boolean" }
   | { readonly _tag: "Literal"; readonly value: string | number | boolean }
@@ -24,20 +26,43 @@ export const record = (fields: Readonly<Record<string, Type>>, index?: Type): Ty
   fields,
   ...(index ? { index } : {}),
 });
+export const MAX_UNION_MEMBERS = 32;
+const widenLiteral = (type: Type): Type =>
+  type._tag === "Literal"
+    ? typeof type.value === "string"
+      ? string
+      : typeof type.value === "number"
+        ? number
+        : boolean
+    : type;
+export const widen = (type: Type): Type =>
+  type._tag === "Union" ? union(...type.members.map(widenLiteral)) : widenLiteral(type);
+function dedupeMembers(types: readonly Type[]): Type[] {
+  const flat = types
+    .flatMap((t) => (t._tag === "Union" ? t.members : [t]))
+    .filter((t) => t._tag !== "Never");
+  const hasString = flat.some((t) => t._tag === "String");
+  const hasNumber = flat.some((t) => t._tag === "Number");
+  const hasBoolean = flat.some((t) => t._tag === "Boolean");
+  const filtered = flat.filter(
+    (t) =>
+      t._tag !== "Literal" ||
+      !(
+        (hasString && typeof t.value === "string") ||
+        (hasNumber && typeof t.value === "number") ||
+        (hasBoolean && typeof t.value === "boolean")
+      ),
+  );
+  return [...new Map(filtered.map((t) => [JSON.stringify(t), t])).values()];
+}
 export function union(...types: Type[]): Type {
-  const members = [
-    ...new Map(
-      types
-        .flatMap((t) => (t._tag === "Union" ? t.members : [t]))
-        .filter((t) => t._tag !== "Never")
-        .map((t) => [JSON.stringify(t), t]),
-    ).values(),
-  ];
+  let members = dedupeMembers(types);
+  if (members.length > MAX_UNION_MEMBERS) members = dedupeMembers(members.map(widenLiteral));
   return members.length === 0
     ? never
     : members.length === 1
       ? members[0]!
-      : members.length > 32
+      : members.length > MAX_UNION_MEMBERS
         ? unknown
         : { _tag: "Union", members };
 }
@@ -46,38 +71,90 @@ export const members = (type: Type): readonly Type[] =>
   type._tag === "Union" ? type.members : [type];
 export const present = (type: Type): Type =>
   union(
-    ...members(type).filter(
-      (t) =>
-        t._tag !== "Nil" && t._tag !== "Missing" && !(t._tag === "Literal" && t.value === false),
+    ...members(type).flatMap((t) =>
+      t._tag === "Nil" || t._tag === "Missing" || (t._tag === "Literal" && t.value === false)
+        ? []
+        : t._tag === "Boolean"
+          ? [literal(true)]
+          : [t],
     ),
   );
+export const falsy = (type: Type): Type =>
+  union(
+    ...members(type).flatMap((t) =>
+      t._tag === "Nil" ||
+      t._tag === "Missing" ||
+      t._tag === "Unknown" ||
+      (t._tag === "Literal" && t.value === false)
+        ? [t]
+        : t._tag === "Boolean"
+          ? [literal(false)]
+          : [],
+    ),
+  );
+export const nonNullish = (type: Type): Type =>
+  union(...members(type).filter((t) => t._tag !== "Nil" && t._tag !== "Missing"));
+export const nullish = (type: Type): Type =>
+  union(
+    ...members(type).filter(
+      (t) => t._tag === "Nil" || t._tag === "Missing" || t._tag === "Unknown",
+    ),
+  );
+export const equals: {
+  (b: Type | undefined): (a: Type | undefined) => boolean;
+  (a: Type | undefined, b: Type | undefined): boolean;
+} = Fn.dual(
+  2,
+  (a: Type | undefined, b: Type | undefined): boolean =>
+    a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b)),
+);
 export const kind = (type: Type): string =>
   type._tag === "Literal" ? typeof type.value : type._tag.toLowerCase();
-/** Conservative structural assignment: Unknown never proves compatibility. */
-export function assignable(actual: Type, expected: Type, depth = 0): boolean {
+function assignableImpl(actual: Type, expected: Type, depth = 0): boolean {
   if (depth > 64 || actual._tag === "Unknown" || expected._tag === "Unknown") return false;
   if (actual._tag === "Never") return true;
   if (actual._tag === "Union")
-    return actual.members.every((a) => assignable(a, expected, depth + 1));
+    return actual.members.every((a) => assignableImpl(a, expected, depth + 1));
   if (expected._tag === "Union")
-    return expected.members.some((e) => assignable(actual, e, depth + 1));
-  if (expected._tag === "Record" && actual._tag === "Record")
-    return Object.entries(expected.fields).every(([key, value]) =>
-      assignable(actual.fields[key] ?? missing, value, depth + 1),
+    return expected.members.some((e) => assignableImpl(actual, e, depth + 1));
+  if (expected._tag === "Record" && actual._tag === "Record") {
+    const fieldsOk = Object.entries(expected.fields).every(([key, value]) =>
+      assignableImpl(
+        Object.hasOwn(actual.fields, key) ? actual.fields[key]! : (actual.index ?? missing),
+        value,
+        depth + 1,
+      ),
     );
+    if (!fieldsOk) return false;
+    if (expected.index) {
+      const extraFieldsOk = Object.entries(actual.fields).every(([key, value]) =>
+        Object.hasOwn(expected.fields, key)
+          ? true
+          : assignableImpl(value, expected.index!, depth + 1),
+      );
+      if (!extraFieldsOk) return false;
+      if (actual.index && !assignableImpl(actual.index, expected.index, depth + 1)) return false;
+    }
+    return true;
+  }
   if (expected._tag === "Array" && actual._tag === "Array")
-    return assignable(actual.item, expected.item, depth + 1);
+    return assignableImpl(actual.item, expected.item, depth + 1);
   if (expected._tag === "Array" && actual._tag === "Tuple")
-    return actual.items.every((a) => assignable(a, expected.item, depth + 1));
+    return actual.items.every((a) => assignableImpl(a, expected.item, depth + 1));
   if (expected._tag === "Tuple" && actual._tag === "Tuple")
     return (
       expected.items.length === actual.items.length &&
-      actual.items.every((a, i) => assignable(a, expected.items[i]!, depth + 1))
+      actual.items.every((a, i) => assignableImpl(a, expected.items[i]!, depth + 1))
     );
   if (expected._tag === "Literal")
     return actual._tag === "Literal" && actual.value === expected.value;
   return kind(actual) === kind(expected);
 }
+/** Conservative structural assignment: Unknown never proves compatibility. */
+export const assignable: {
+  (expected: Type): (actual: Type) => boolean;
+  (actual: Type, expected: Type): boolean;
+} = Fn.dual(2, (actual: Type, expected: Type): boolean => assignableImpl(actual, expected, 0));
 export function isType(value: unknown, depth = 0): value is Type {
   if (depth > 64 || !value || typeof value !== "object" || !("_tag" in value)) return false;
   const v = value as Record<string, unknown>;

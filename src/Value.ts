@@ -6,11 +6,13 @@ export type Value =
   | boolean
   | number
   | string
+  | Date
   | readonly Value[]
   | { readonly [key: string]: Value };
 export const forbidden = (key: string) => ["__proto__", "prototype", "constructor"].includes(key);
 export const isArray = (value: Value | undefined): value is readonly Value[] =>
   Array.isArray(value);
+export const isDate = (value: Value | undefined): value is Date => value instanceof Date;
 export const truthy = (value: Value | undefined) =>
   value !== undefined && value !== null && value !== false;
 export const stringify = (value: Value | undefined): string =>
@@ -18,9 +20,19 @@ export const stringify = (value: Value | undefined): string =>
     ? ""
     : isArray(value)
       ? value.map(stringify).join("")
-      : typeof value === "object"
-        ? "[object Object]"
-        : String(value);
+      : isDate(value)
+        ? String(value)
+        : typeof value === "object"
+          ? "[object Object]"
+          : String(value);
+export const hostString = (value: Value): string =>
+  isArray(value) ? value.map(hostString).join(",") : stringify(value);
+export const numeric = (value: Value | undefined): number => {
+  if (value == null) return 0;
+  if (isDate(value)) return value.getTime();
+  if (typeof value === "object" && !isArray(value)) return Number.NaN;
+  return Number(isArray(value) ? hostString(value) : value);
+};
 export const empty = (value: Value | undefined): boolean =>
   value === "" ||
   (isArray(value) && value.length === 0) ||
@@ -94,6 +106,25 @@ export function normalize(
           });
         if (ancestors.has(v))
           throw new RenderError({ code: "InvalidContext", message: "Cyclic context", span: at });
+        if (v instanceof Date) {
+          if (Object.getPrototypeOf(v) !== Date.prototype)
+            throw new RenderError({
+              code: "InvalidContext",
+              message: "Expected plain record",
+              span: at,
+            });
+          let time: number;
+          try {
+            time = Date.prototype.getTime.call(v);
+          } catch {
+            throw new RenderError({
+              code: "InvalidContext",
+              message: "Expected plain record",
+              span: at,
+            });
+          }
+          return new Date(time);
+        }
         if (
           !Array.isArray(v) &&
           Object.getPrototypeOf(v) !== Object.prototype &&
@@ -134,6 +165,15 @@ export function normalize(
                 message: "Accessors are unsupported",
                 span: at,
               });
+            if (d.value === undefined) {
+              if (++count > maxNodes)
+                throw new RenderError({
+                  code: "ResourceLimitExceeded",
+                  message: "Context size/depth limit exceeded",
+                  span: at,
+                });
+              continue;
+            }
             out[key] = walk(d.value, depth + 1);
           }
           result = out;

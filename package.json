@@ -1,13 +1,32 @@
 {
   "name": "effect-liquid",
   "version": "0.1.0",
-  "private": true,
   "description": "Effect-native Liquid rendering and static analysis",
+  "keywords": [
+    "effect",
+    "liquid",
+    "static-analysis",
+    "streaming",
+    "template",
+    "template-engine",
+    "typecheck",
+    "typescript"
+  ],
+  "homepage": "https://github.com/bjacobso/effect-liquid#readme",
+  "bugs": {
+    "url": "https://github.com/bjacobso/effect-liquid/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bjacobso/effect-liquid.git"
+  },
   "bin": {
     "effect-liquid": "./dist/cli.js"
   },
   "files": [
     "dist",
+    "LICENSE",
     "README.md",
     "SPEC.md",
     "CONFORMANCE.json"
@@ -16,8 +35,8 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/Liquid.d.ts",
-      "import": "./dist/Liquid.js"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./Analyze": {
       "types": "./dist/Analyze.d.ts",
@@ -78,6 +97,14 @@
     "./Source": {
       "types": "./dist/Source.d.ts",
       "import": "./dist/Source.js"
+    },
+    "./StreamAdapter": {
+      "types": "./dist/StreamAdapter.d.ts",
+      "import": "./dist/StreamAdapter.js"
+    },
+    "./Tag": {
+      "types": "./dist/Tag.d.ts",
+      "import": "./dist/Tag.js"
     },
     "./TemplateLoader": {
       "types": "./dist/TemplateLoader.d.ts",

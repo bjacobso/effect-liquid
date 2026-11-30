@@ -6,7 +6,9 @@ import type { Diagnostic } from "./Diagnostic.js";
 import { type BuiltinFilterError, ParseError } from "./Diagnostic.js";
 import { embeddedExpression } from "./EmbeddedExpression.js";
 import type { Registry } from "./Filter.js";
+import { assemblePartialArgs, staticTemplateName } from "./ProjectCommon.js";
 import type { Span } from "./Source.js";
+import { type AnyTagRegistry, parseTagArgs } from "./Tag.js";
 export interface Declaration {
   readonly id: string;
   readonly name: string;
@@ -46,6 +48,26 @@ interface Slot {
   external: boolean;
   origins: string[];
 }
+interface FlowResult {
+  readonly normal: Binding.Flow<Slot> | undefined;
+  readonly breaks: readonly Binding.Flow<Slot>[];
+  readonly continues: readonly Binding.Flow<Slot>[];
+}
+const MAX_LOOP_ITERATIONS = 32;
+const WIDEN_ORIGINS_AFTER = 8;
+const MAX_ORIGIN_COUNT = 32;
+const MAX_ORIGIN_DEPTH = 16;
+const MAX_FIXED_POINT_STEPS = 50_000;
+const sameStrings = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+const slotEquals = (a: Slot | undefined, b: Slot | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.external === b.external &&
+    sameStrings(a.ids, b.ids) &&
+    sameStrings(a.origins, b.origins));
+const originDepth = (p: string): number => (p.match(/[.[]/g)?.length ?? 0) + 1;
 export function path(e: Expression): string {
   switch (e._tag) {
     case "Access":
@@ -89,9 +111,10 @@ export function path(e: Expression): string {
   }
 }
 const unique = <T>(values: readonly T[]) => [...new Set(values)];
-export const analyze = <E, R>(
+export const analyze = <E = never, R = never>(
   document: Document,
   registry: Registry<E | BuiltinFilterError, R> = builtins,
+  tags?: AnyTagRegistry,
 ): Effect.Effect<Analysis> =>
   Effect.sync((): Analysis => {
     const occurrences: Occurrence[] = [];
@@ -99,36 +122,54 @@ export const analyze = <E, R>(
     const dependencies: Dependency[] = [];
     const diagnostics: Diagnostic[] = [];
     const reasons: string[] = [];
+    const declIds = new Map<object, Map<string, string>>();
+    const recordedDecls = new Set<string>();
+    let nextBindingId = 0;
     let embeddedDepth = 0;
-    let flowWork = 0;
-    const declarations = new Map<string, Slot>();
+    let dryRunSteps = 0;
+    let budgetExceeded = false;
     const reads = new Map<string, number>();
+    const boundOrigins = (origins: readonly string[]): string[] => {
+      const deduped = unique(origins);
+      if (deduped.length > MAX_ORIGIN_COUNT) return [];
+      if (deduped.some((p) => originDepth(p) > MAX_ORIGIN_DEPTH)) return [];
+      return deduped;
+    };
     const merge = (slots: readonly (Slot | undefined)[]): Slot => ({
       ids: unique(slots.flatMap((s) => s?.ids ?? [])),
       external: slots.some((s) => !s || s.external),
-      origins: unique(slots.flatMap((s) => s?.origins ?? [])),
+      origins: boundOrigins(slots.flatMap((s) => s?.origins ?? [])),
     });
     const declare = (
+      owner: object,
       name: string,
       kind: Declaration["kind"],
       span: Span,
       origins: string[] = [],
+      recording = true,
     ): Slot => {
-      const key = `${kind}:${name}:${span.start}:${span.end}`;
-      let slot = declarations.get(key);
-      if (!slot) {
-        const id = `${document.source.id}:binding:${bindings.length}`;
-        bindings.push({ id, name, kind, span });
-        slot = { ids: [id], external: false, origins: [] };
-        declarations.set(key, slot);
+      let byKind = declIds.get(owner);
+      if (!byKind) {
+        byKind = new Map();
+        declIds.set(owner, byKind);
       }
-      return { ...slot, origins };
+      const declKey = `${kind}:${name}`;
+      let id = byKind.get(declKey);
+      if (!id) {
+        id = `${document.source.id}:binding:${nextBindingId++}`;
+        byKind.set(declKey, id);
+      }
+      if (recording && !recordedDecls.has(id)) {
+        recordedDecls.add(id);
+        bindings.push({ id, name, kind, span });
+      }
+      return { ids: [id], external: false, origins: boundOrigins(origins) };
     };
-    const provenance = (e: Expression, env: Binding.Flow<Slot>): string[] => {
+    const provenance = (e: Expression, env: Binding.Flow<Slot>, recording = true): string[] => {
       if (e._tag === "Filter") {
         const metadata = registry.filters.get(e.name)?.analysis;
-        if (metadata?.provenance === "input") return provenance(e.input, env);
-        if (!metadata || metadata.provenance === "unknown") {
+        if (metadata?.provenance === "input") return provenance(e.input, env, recording);
+        if (recording && (!metadata || metadata.provenance === "unknown")) {
           const message = `Unknown transformation provenance: ${e.name} at ${e.span.start}`;
           reasons.push(message);
           diagnostics.push({
@@ -140,10 +181,16 @@ export const analyze = <E, R>(
         }
         return [];
       }
+      if (e._tag === "Access") {
+        const base = provenance(e.receiver, env, recording);
+        if (!base.length) return [];
+        const suffix = path(e).slice(path(e.receiver).length);
+        return boundOrigins(base.map((p) => p + suffix));
+      }
       if (e._tag !== "Lookup") return [];
       const slot = Binding.read(env, e.root);
       const suffix = path(e).slice(e.root.length);
-      return unique([
+      return boundOrigins([
         ...(slot?.origins ?? []).map((p) => p + suffix),
         ...(!slot || slot.external ? [path(e)] : []),
       ]);
@@ -152,11 +199,13 @@ export const analyze = <E, R>(
       e: Expression,
       env: Binding.Flow<Slot>,
       control: readonly string[],
+      recording: boolean,
     ): void => {
+      if (!recording) return;
       switch (e._tag) {
         case "Access":
-          expression(e.receiver, env, control);
-          for (const segment of e.segments) expression(segment, env, control);
+          expression(e.receiver, env, control, recording);
+          for (const segment of e.segments) expression(segment, env, control, recording);
           break;
         case "SelfLookup": {
           const [first, ...rest] = e.segments;
@@ -165,9 +214,10 @@ export const analyze = <E, R>(
               { _tag: "Lookup", root: first.value, segments: rest, span: e.span },
               env,
               control,
+              recording,
             );
           } else {
-            for (const segment of e.segments) expression(segment, env, control);
+            for (const segment of e.segments) expression(segment, env, control, recording);
             reasons.push(`Dynamic context-root lookup at ${e.span.start}`);
           }
           break;
@@ -194,12 +244,13 @@ export const analyze = <E, R>(
             reads.set(key, occurrences.length);
             occurrences.push(occurrence);
           } else occurrences[previousIndex] = occurrence;
-          for (const s of e.segments) expression(s, env, control);
+          for (const s of e.segments) expression(s, env, control, recording);
           break;
         }
         case "Filter": {
-          expression(e.input, env, control);
-          for (const arg of [...e.args, ...Object.values(e.named)]) expression(arg, env, control);
+          expression(e.input, env, control, recording);
+          for (const arg of [...e.args, ...Object.values(e.named)])
+            expression(arg, env, control, recording);
           const filter = registry.filters.get(e.name);
           if (filter && "expression" in filter) {
             const alias = e.args[0],
@@ -217,10 +268,12 @@ export const analyze = <E, R>(
               next.locals.set(
                 alias.value,
                 declare(
+                  e,
                   alias.value,
                   "filter",
                   alias.span,
                   provenance(e.input, env).map((p) => `${p}[*]`),
+                  recording,
                 ),
               );
               embeddedDepth++;
@@ -229,6 +282,7 @@ export const analyze = <E, R>(
                   embeddedExpression(predicate.value, predicate.span, document.groupedExpressions),
                   next,
                   [...control, `filter:${e.span.start}`],
+                  recording,
                 );
               } catch (error) {
                 if (!(error instanceof ParseError)) throw error;
@@ -244,15 +298,15 @@ export const analyze = <E, R>(
           break;
         }
         case "Binary":
-          expression(e.left, env, control);
-          expression(e.right, env, control);
+          expression(e.left, env, control, recording);
+          expression(e.right, env, control, recording);
           break;
         case "Range":
-          expression(e.from, env, control);
-          expression(e.to, env, control);
+          expression(e.from, env, control, recording);
+          expression(e.to, env, control, recording);
           break;
         case "Not":
-          expression(e.value, env, control);
+          expression(e.value, env, control, recording);
           break;
       }
     };
@@ -260,29 +314,171 @@ export const analyze = <E, R>(
       nodes: readonly Node[],
       env: Binding.Flow<Slot>,
       control: readonly string[],
-    ): Binding.Completion<Slot> => {
+      recording: boolean,
+    ): FlowResult => {
+      let current: Binding.Flow<Slot> | undefined = env;
       const breaks: Binding.Flow<Slot>[] = [];
       const continues: Binding.Flow<Slot>[] = [];
-      const absorb = (result: Binding.Completion<Slot>) => {
-        breaks.push(...result.breaks);
-        continues.push(...result.continues);
-      };
       for (const n of nodes) {
-        if (++flowWork > 100_000) {
-          reasons.push("Analysis traversal limit exceeded");
-          return { normal: env, breaks, continues };
+        if (!current) break;
+        if (!recording && ++dryRunSteps > MAX_FIXED_POINT_STEPS) {
+          budgetExceeded = true;
+          return { normal: current, breaks, continues };
         }
-        if (!Object.hasOwn(Binding.tagMetadata, n._tag)) {
-          const message = `Opaque custom tag at ${n.span.start}`;
-          reasons.push(message);
-          diagnostics.push({ code: "OpaqueExtension", severity: "warning", message, span: n.span });
+        if (n._tag === "CustomTag") {
+          const custom = tags?.tags.get(n.name);
+          const customMeta = custom?.metadata;
+          const customAnalyze = custom?.analyze;
+          if (!customMeta && !customAnalyze) {
+            if (recording) {
+              diagnostics.push({
+                code: "OpaqueTag",
+                severity: "warning",
+                message: `Opaque tag '${n.name}' has no analysis metadata`,
+                span: n.span,
+              });
+              reasons.push(`Opaque tag without analysis metadata at ${n.span.start}`);
+            }
+            continue;
+          }
+          const parsedArgs = custom?.rawArgsOnly
+            ? undefined
+            : parseTagArgs(n.rawArgs, n.argsSpan, document.groupedExpressions);
+          const argList = parsedArgs?.positional ?? [];
+          const namedArgs: Readonly<Record<string, Expression>> =
+            parsedArgs?.named ?? Object.create(null);
+          if (customAnalyze) {
+            const activeEnv = current;
+            const localBindings: {
+              name: string;
+              kind: Declaration["kind"];
+              origins: string[];
+            }[] = [];
+            let bodyAnalyzed = false;
+            const readExpr = (expr: string | Expression) => {
+              if (typeof expr === "string") {
+                try {
+                  expression(
+                    embeddedExpression(expr, n.argsSpan, document.groupedExpressions),
+                    activeEnv,
+                    control,
+                    recording,
+                  );
+                } catch (error) {
+                  if (!(error instanceof ParseError)) throw error;
+                  if (recording)
+                    reasons.push(
+                      `Invalid custom tag expression at ${n.span.start}: ${error.message}`,
+                    );
+                }
+              } else {
+                expression(expr, activeEnv, control, recording);
+              }
+            };
+            const analyzeBody = (locals?: Readonly<Record<string, readonly string[]>>) => {
+              if (!n.body) return;
+              bodyAnalyzed = true;
+              const useLocal =
+                customMeta?.scope === "local" || locals !== undefined || localBindings.length > 0;
+              const bodyEnv = useLocal ? Binding.fork(activeEnv) : activeEnv;
+              for (const b of localBindings) {
+                bodyEnv.locals.set(
+                  b.name,
+                  declare(n, b.name, b.kind, n.span, b.origins, recording),
+                );
+              }
+              if (locals) {
+                for (const [k, origins] of Object.entries(locals)) {
+                  bodyEnv.locals.set(k, declare(n, k, "loop", n.span, [...origins], recording));
+                }
+              }
+              const res = body(
+                n.body,
+                bodyEnv,
+                [...control, `tag:${n.name}:${n.span.start}`],
+                recording,
+              );
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+              if (useLocal) {
+                if (res.normal) {
+                  for (const [k, v] of res.normal.values) activeEnv.values.set(k, v);
+                } else {
+                  current = undefined;
+                }
+              } else {
+                current = res.normal;
+              }
+            };
+            customAnalyze({
+              node: n,
+              args: argList,
+              named: namedArgs,
+              read: readExpr,
+              write: (name, kind = "assign", origins = []) => {
+                activeEnv.values.set(name, declare(n, name, kind, n.span, [...origins], recording));
+              },
+              writeLocal: (name, kind = "loop", origins = []) => {
+                localBindings.push({ name, kind, origins: [...origins] });
+              },
+              analyzeBody,
+              reportDiagnostic: (d) => {
+                if (recording) diagnostics.push(d);
+              },
+              addCoverageReason: (r) => {
+                if (recording) reasons.push(r);
+              },
+            });
+            if (n.body && !bodyAnalyzed) {
+              analyzeBody();
+            }
+          } else {
+            for (const arg of argList) expression(arg, current, control, recording);
+            for (const arg of Object.values(namedArgs))
+              expression(arg, current, control, recording);
+            if (n.body) {
+              const useLocal = customMeta?.scope === "local";
+              const bodyEnv = useLocal ? Binding.fork(current) : current;
+              const res = body(
+                n.body,
+                bodyEnv,
+                [...control, `tag:${n.name}:${n.span.start}`],
+                recording,
+              );
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+              if (useLocal) {
+                if (res.normal) {
+                  for (const [k, v] of res.normal.values) current.values.set(k, v);
+                } else {
+                  current = undefined;
+                }
+              } else {
+                current = res.normal;
+              }
+            }
+          }
+          continue;
+        }
+        const meta = Binding.tagMetadata(n, tags);
+        if (!meta) {
+          if (recording) {
+            const unknownNode = n as { readonly _tag: string; readonly span: Span };
+            diagnostics.push({
+              code: "OpaqueTag",
+              severity: "warning",
+              message: `Opaque tag '${unknownNode._tag}' has no analysis metadata`,
+              span: unknownNode.span,
+            });
+            reasons.push(`Opaque tag without analysis metadata at ${unknownNode.span.start}`);
+          }
           continue;
         }
         switch (n._tag) {
           case "Text":
             break;
           case "Output":
-            expression(n.expression, env, control);
+            expression(n.expression, current, control, recording);
             break;
           case "Counter": {
             // A numeric caller input seeds the register even if an assignment shadows it.
@@ -290,200 +486,290 @@ export const analyze = <E, R>(
               { _tag: "Lookup", root: n.name, segments: [], span: n.nameSpan },
               Binding.make(),
               control,
+              recording,
             );
-            const slot = declare(n.name, "counter", n.span);
-            if (!env.values.has(n.name)) env.values.set(n.name, slot);
-            reasons.push(`Counter seed dependencies are conservative at ${n.span.start}`);
+            const slot = declare(n, n.name, "counter", n.span, [], recording);
+            if (!current.values.has(n.name)) current.values.set(n.name, slot);
+            if (recording)
+              reasons.push(`Counter seed dependencies are conservative at ${n.span.start}`);
             break;
           }
           case "Cycle":
-            if (n.group) expression(n.group, env, control);
+            if (n.group) expression(n.group, current, control, recording);
             for (const value of n.values)
-              expression(value, env, [...control, `cycle:${n.span.start}`]);
+              expression(value, current, [...control, `cycle:${n.span.start}`], recording);
             break;
           case "Assign":
-            expression(n.expression, env, control);
-            env.values.set(
+            expression(n.expression, current, control, recording);
+            current.values.set(
               n.name,
-              declare(n.name, "assign", n.span, provenance(n.expression, env)),
+              declare(
+                n,
+                n.name,
+                "assign",
+                n.span,
+                provenance(n.expression, current, recording),
+                recording,
+              ),
             );
             break;
           case "Capture": {
-            const result = body(n.body, env, control);
-            for (const next of [
-              ...(result.normal ? [result.normal] : []),
-              ...result.breaks,
-              ...result.continues,
-            ])
-              next.values.set(n.name, declare(n.name, "capture", n.span));
-            absorb(result);
-            if (!result.normal) return { normal: undefined, breaks, continues };
+            const res = body(n.body, current, control, recording);
+            const slot = declare(n, n.name, "capture", n.span, [], recording);
+            if (res.normal) res.normal.values.set(n.name, slot);
+            for (const b of res.breaks) b.values.set(n.name, slot);
+            for (const c of res.continues) c.values.set(n.name, slot);
+            breaks.push(...res.breaks);
+            continues.push(...res.continues);
+            current = res.normal;
             break;
           }
           case "If": {
-            const branches = n.branches.map((b, i) => {
-              expression(b.condition, env, control);
-              const next = Binding.fork(env);
-              return body(b.body, next, [...control, `if:${n.span.start}:${i}`]);
-            });
-            const otherwise = Binding.fork(env);
-            branches.push(body(n.otherwise, otherwise, [...control, `else:${n.span.start}`]));
-            for (const result of branches) absorb(result);
-            const normal = branches.flatMap((result) => (result.normal ? [result.normal] : []));
-            if (!normal.length) return { normal: undefined, breaks, continues };
-            Binding.join(env, normal, merge);
+            const normalExits: Binding.Flow<Slot>[] = [];
+            for (let i = 0; i < n.branches.length; i++) {
+              const b = n.branches[i]!;
+              expression(b.condition, current, control, recording);
+              const res = body(
+                b.body,
+                Binding.fork(current),
+                [...control, `if:${n.span.start}:${i}`],
+                recording,
+              );
+              if (res.normal) normalExits.push(res.normal);
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+            }
+            const elseRes = body(
+              n.otherwise,
+              Binding.fork(current),
+              [...control, `else:${n.span.start}`],
+              recording,
+            );
+            if (elseRes.normal) normalExits.push(elseRes.normal);
+            breaks.push(...elseRes.breaks);
+            continues.push(...elseRes.continues);
+            current = normalExits.length
+              ? Binding.joinInto(current, normalExits, merge)
+              : undefined;
             break;
           }
           case "Case": {
-            expression(n.expression, env, control);
-            const branches = n.branches.map((b, i) => {
-              for (const e of b.values) expression(e, env, control);
-              const next = Binding.fork(env);
-              return body(b.body, next, [...control, `when:${n.span.start}:${i}`]);
-            });
-            const otherwise = Binding.fork(env);
-            branches.push(body(n.otherwise, otherwise, control));
-            for (const result of branches) absorb(result);
-            const normal = branches.flatMap((result) => (result.normal ? [result.normal] : []));
-            if (!normal.length) return { normal: undefined, breaks, continues };
-            Binding.join(env, normal, merge);
+            expression(n.expression, current, control, recording);
+            const entry = Binding.fork(current);
+            let someMatched: Binding.Flow<Slot> | undefined;
+            for (let i = 0; i < n.branches.length; i++) {
+              const b = n.branches[i]!;
+              const branchInput = someMatched
+                ? Binding.joinInto(entry, [entry, someMatched], merge)
+                : Binding.fork(entry);
+              for (const e of b.values) expression(e, branchInput, control, recording);
+              const res = body(
+                b.body,
+                Binding.fork(branchInput),
+                [...control, `when:${n.span.start}:${i}`],
+                recording,
+              );
+              breaks.push(...res.breaks);
+              continues.push(...res.continues);
+              if (res.normal) {
+                someMatched = someMatched
+                  ? Binding.joinInto(entry, [someMatched, res.normal], merge)
+                  : res.normal;
+              }
+            }
+            const elseRes = body(
+              n.otherwise,
+              Binding.fork(entry),
+              [...control, `else:${n.span.start}`],
+              recording,
+            );
+            breaks.push(...elseRes.breaks);
+            continues.push(...elseRes.continues);
+            const normalExits = [
+              ...(someMatched ? [someMatched] : []),
+              ...(elseRes.normal ? [elseRes.normal] : []),
+            ];
+            current = normalExits.length
+              ? Binding.joinInto(current, normalExits, merge)
+              : undefined;
             break;
           }
           case "For":
           case "TableRow": {
-            expression(n.collection, env, control);
-            if (n.limit) expression(n.limit, env, control);
-            if (n.offset) expression(n.offset, env, control);
-            if (n._tag === "TableRow" && n.cols) expression(n.cols, env, control);
-            const initial = Binding.fork(env);
-            initial.locals.set(
+            expression(n.collection, current, control, recording);
+            if (n.limit) expression(n.limit, current, control, recording);
+            if (n.offset) expression(n.offset, current, control, recording);
+            if (n._tag === "TableRow" && n.cols) expression(n.cols, current, control, recording);
+            const shape = Binding.loopShape(n);
+            let header = Binding.fork(current);
+            header.locals.set(
               n.name,
               declare(
+                n,
                 n.name,
                 "loop",
                 n.span,
-                provenance(n.collection, env).map((p) => `${p}[*]`),
+                provenance(n.collection, current, recording).map((p) => `${p}[*]`),
+                recording,
               ),
             );
-            const loopName = Binding.tagMetadata[n._tag].builtin!;
-            initial.locals.set(loopName, declare(loopName, "builtin", n.span));
-            const shape = Binding.loopShape(n);
-            const transfer = (next: Binding.Flow<Slot>) =>
-              body(n.body, next, [...control, `for:${n.span.start}`]);
-            const single =
-              !shape.repeat && shape.body ? transfer(Binding.fork(initial)) : undefined;
-            const result = !shape.body
-              ? { exits: [initial], converged: true }
-              : single
-                ? {
-                    exits: [
-                      ...(single.normal ? [single.normal] : []),
-                      ...single.breaks,
-                      ...single.continues,
-                    ],
-                    converged: true,
+            const loopName = n._tag === "TableRow" ? "tablerowloop" : "forloop";
+            header.locals.set(loopName, declare(n, loopName, "builtin", n.span, [], recording));
+            const loopControl = [
+              ...control,
+              `${n._tag === "TableRow" ? "tablerow" : "for"}:${n.span.start}`,
+            ];
+            let loopExits: Binding.Flow<Slot>[] = [];
+            if (shape.body) {
+              let widenedOrigins = false;
+              let converged = !shape.repeat;
+              if (shape.repeat) {
+                for (let iter = 0; iter < MAX_LOOP_ITERATIONS; iter++) {
+                  const iterRes = body(n.body, Binding.fork(header), loopControl, false);
+                  if (budgetExceeded) break;
+                  const backEdges = [
+                    ...(iterRes.normal ? [iterRes.normal] : []),
+                    ...iterRes.continues,
+                  ];
+                  if (backEdges.length === 0) {
+                    converged = true;
+                    break;
                   }
-                : Binding.fixedPoint(
-                    initial,
-                    (next) => {
-                      const result = transfer(next);
+                  const nextHeader = Binding.joinInto(header, [header, ...backEdges], merge);
+                  if (Binding.valuesEqual(header, nextHeader, slotEquals)) {
+                    converged = true;
+                    break;
+                  }
+                  if (iter >= WIDEN_ORIGINS_AFTER) {
+                    for (const [name, nextSlot] of nextHeader.values) {
+                      const prevSlot = header.values.get(name);
                       if (
-                        n._tag === "TableRow" &&
-                        (result.breaks.length || result.continues.length)
-                      )
-                        reasons.push(`Table-row control propagation is partial at ${n.span.start}`);
-                      return result;
-                    },
-                    (slots) => merge(slots),
-                    (a, b) => JSON.stringify(a) === JSON.stringify(b),
-                    (slot) => ({ ...slot, origins: [] }),
+                        prevSlot &&
+                        prevSlot.external === nextSlot.external &&
+                        sameStrings(prevSlot.ids, nextSlot.ids) &&
+                        !sameStrings(prevSlot.origins, nextSlot.origins)
+                      ) {
+                        nextHeader.values.set(name, { ...nextSlot, origins: [] });
+                        widenedOrigins = true;
+                      }
+                    }
+                  }
+                  header = nextHeader;
+                }
+              }
+              if (widenedOrigins && recording) {
+                reasons.push(`Loop provenance widening at ${n.span.start}`);
+              }
+              if (!converged) {
+                for (const [name, slot] of header.values) {
+                  if (!slotEquals(slot, current.values.get(name))) {
+                    header.values.set(name, { ...slot, external: true, origins: [] });
+                  }
+                }
+                if (recording) {
+                  reasons.push(
+                    budgetExceeded
+                      ? `Analysis fixed-point work limit exceeded at ${n.span.start}`
+                      : `Loop provenance widening at ${n.span.start}`,
                   );
-            if (!result.converged) reasons.push(`Loop provenance widening at ${n.span.start}`);
-            if (n._tag === "TableRow" && (single?.breaks.length || single?.continues.length))
-              reasons.push(`Table-row control propagation is partial at ${n.span.start}`);
-            const otherwise =
-              n._tag === "For"
-                ? shape.empty
-                  ? body(n.otherwise, Binding.fork(env), control)
-                  : Binding.completion<Slot>(undefined)
-                : shape.empty
-                  ? Binding.completion(Binding.fork(env))
-                  : Binding.completion<Slot>(undefined);
-            absorb(otherwise);
-            Binding.join(
-              env,
-              [...result.exits, ...(otherwise.normal ? [otherwise.normal] : [])],
-              merge,
-            );
+                }
+              }
+              const finalRes = body(n.body, Binding.fork(header), loopControl, recording);
+              if (
+                n._tag === "TableRow" &&
+                recording &&
+                (finalRes.breaks.length > 0 || finalRes.continues.length > 0)
+              ) {
+                reasons.push(`TableRow loop control flow is conservative at ${n.span.start}`);
+              }
+              loopExits = [
+                ...(finalRes.normal ? [finalRes.normal] : []),
+                ...finalRes.breaks,
+                ...finalRes.continues,
+              ];
+            }
+            if (n._tag === "For") {
+              if (shape.empty) {
+                const otherwiseRes = body(
+                  n.otherwise,
+                  Binding.fork(current),
+                  [...control, `else:${n.span.start}`],
+                  recording,
+                );
+                if (otherwiseRes.normal) loopExits.push(otherwiseRes.normal);
+                breaks.push(...otherwiseRes.breaks);
+                continues.push(...otherwiseRes.continues);
+              }
+              if (n.limit || n.offset || n.offsetContinue) {
+                loopExits.push(Binding.fork(current));
+              }
+            } else if (shape.empty) {
+              loopExits.push(Binding.fork(current));
+            }
+            current = loopExits.length ? Binding.joinInto(current, loopExits, merge) : undefined;
             break;
           }
           case "Block": {
-            const next = Binding.fork(env);
-            next.locals.set("block", declare("block", "builtin", n.span));
-            body(n.body, next, [...control, `block:${n.name}`]);
-            reasons.push(`Block inheritance analysis is partial at ${n.span.start}`);
+            const next = Binding.fork(current);
+            next.locals.set("block", declare(n, "block", "builtin", n.span, [], recording));
+            const res = body(n.body, next, [...control, `block:${n.name}`], recording);
+            if (recording) reasons.push(`Block inheritance analysis is partial at ${n.span.start}`);
+            breaks.push(...res.breaks);
+            continues.push(...res.continues);
+            const exits = [Binding.fork(current), ...(res.normal ? [res.normal] : [])];
+            current = Binding.joinInto(current, exits, merge);
             break;
           }
           case "Layout": {
-            if (n.template) expression(n.template, env, control);
-            for (const value of Object.values(n.args)) expression(value, env, control);
-            body(n.body, env, [...control, `layout:${n.span.start}`]);
-            reasons.push(`Layout dependency analysis is partial at ${n.span.start}`);
+            if (n.template) expression(n.template, current, control, recording);
+            for (const value of Object.values(n.args))
+              expression(value, current, control, recording);
+            const res = body(n.body, current, [...control, `layout:${n.span.start}`], recording);
+            if (recording) reasons.push(`Layout dependency analysis is partial at ${n.span.start}`);
+            breaks.push(...res.breaks);
+            continues.push(...res.continues);
+            current = res.normal;
             break;
           }
           case "Partial": {
-            expression(n.template, env, control);
-            for (const e of Object.values(n.args)) expression(e, env, control);
-            if (n.with) expression(n.with.value, env, control);
-            if (n.for) expression(n.for.value, env, control);
-            const target =
-              n.template._tag === "Literal" &&
-              typeof n.template.value === "string" &&
-              !n.template.value.includes("{{")
-                ? n.template.value
-                : undefined;
-            const args: Record<string, Expression> = Object.assign(Object.create(null), n.args);
-            if (n.with && (n.with.alias ?? target) !== undefined)
-              args[n.with.alias ?? target!] = n.with.value;
-            const iteration = n.for
-              ? {
-                  name:
-                    n.for.alias ?? (n.mode === "include" ? (target ?? "undefined") : "undefined"),
-                  collection: n.for.value,
-                }
-              : undefined;
-            if (iteration) {
-              args[iteration.name] = iteration.collection;
-              if (iteration.collection._tag !== "Lookup")
+            expression(n.template, current, control, recording);
+            for (const e of Object.values(n.args)) expression(e, current, control, recording);
+            if (n.with) expression(n.with.value, current, control, recording);
+            if (n.for) expression(n.for.value, current, control, recording);
+            if (recording) {
+              const target = staticTemplateName(n.template, document);
+              const { args, iteration } = assemblePartialArgs(n, target);
+              if (iteration && iteration.collection._tag !== "Lookup") {
                 reasons.push(`Render collection provenance is conservative at ${n.span.start}`);
+              }
+              dependencies.push({
+                mode: n.mode,
+                target,
+                span: n.span,
+                args,
+                ...(iteration ? { iteration } : {}),
+              });
+              reasons.push(`Unanalyzed ${n.mode} dependency at ${n.span.start}`);
             }
-            dependencies.push({
-              mode: n.mode,
-              target,
-              span: n.span,
-              args,
-              ...(iteration ? { iteration } : {}),
-            });
-            reasons.push(`Unanalyzed ${n.mode} dependency at ${n.span.start}`);
             if (n.mode === "include") {
-              for (const [name, slot] of env.values)
-                env.values.set(name, { ...slot, external: true, origins: [] });
+              for (const [name, slot] of current.values)
+                current.values.set(name, { ...slot, external: true, origins: [] });
             }
             break;
           }
           case "Break":
-            breaks.push(Binding.fork(env));
-            return { normal: undefined, breaks, continues };
+            breaks.push(current);
+            current = undefined;
+            break;
           case "Continue":
-            continues.push(Binding.fork(env));
-            return { normal: undefined, breaks, continues };
-          default:
-            reasons.push(`Opaque custom tag at ${(n as Node).span.start}`);
+            continues.push(current);
+            current = undefined;
+            break;
         }
       }
-      return { normal: env, breaks, continues };
+      return { normal: current, breaks, continues };
     };
-    body(document.body, Binding.make(), []);
+    body(document.body, Binding.make(), [], true);
     const external = occurrences.filter((o) => o.external);
     return {
       occurrences,

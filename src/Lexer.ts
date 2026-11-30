@@ -167,13 +167,17 @@ export const lex = (
           return yield* Effect.fail(
             new ParseError({ message: "Invalid comment-body tag", span: span(source.id, open, i) }),
           );
-        if (/^endcomment\b/.test(tag)) {
+        if (/^endcomment(?:\b|\})/.test(tag)) {
           commentStart = undefined;
           trimBarrier = true;
           continue;
         }
       }
-      if (kind === "tag" && tag === "comment" && commentStart === undefined) {
+      if (
+        kind === "tag" &&
+        (tag === "comment" || tag.startsWith("comment}")) &&
+        commentStart === undefined
+      ) {
         commentStart = open;
         trimBarrier = true;
       } else if (kind === "tag" && tag === "raw") {

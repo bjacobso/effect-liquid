@@ -62,8 +62,17 @@ if (engineName === "liquidjs") {
     "strictFilters",
     "strictVariables",
     "jekyllWhere",
+    "jsTruthy",
     "lenientIf",
+    "orderedFilterParameters",
+    "parseLimit",
+    "renderLimit",
+    "memoryLimit",
     "outputEscape",
+    "dateFormat",
+    "locale",
+    "preserveTimezones",
+    "timezoneOffset",
     "tagDelimiterLeft",
     "tagDelimiterRight",
     "outputDelimiterLeft",
@@ -77,16 +86,8 @@ if (engineName === "liquidjs") {
     "trimOutputLeft",
     "trimOutputRight",
     "greedy",
-    "timezoneOffset",
-    "preserveTimezones",
-    "locale",
-    "dateFormat",
-    "renderLimit",
-    "parseLimit",
-    "memoryLimit",
   ]);
   const equivalentDefaults = {
-    jsTruthy: false,
     ownPropertyOnly: true,
     dynamicPartials: true,
     relativeReference: true,
@@ -107,6 +108,7 @@ if (engineName === "liquidjs") {
       Effect.either(
         Liquid.parse(fixture.source, {
           groupedExpressions: options.groupedExpressions ?? false,
+          ...(options.parseLimit !== undefined ? { maxSourceLength: options.parseLimit } : {}),
           ...Object.fromEntries(
             [
               "trimTagLeft",
@@ -133,7 +135,9 @@ if (engineName === "liquidjs") {
         strictFilters: options.strictFilters ?? false,
         strictVariables: options.strictVariables ?? false,
         jekyllWhere: options.jekyllWhere ?? false,
+        jsTruthy: options.jsTruthy ?? false,
         lenientIf: options.lenientIf ?? false,
+        orderedFilterParameters: options.orderedFilterParameters ?? false,
         ...(options.outputEscape ? { outputEscape: options.outputEscape } : {}),
         ...Object.fromEntries(
           [

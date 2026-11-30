@@ -15,6 +15,7 @@ export class RenderError extends Data.TaggedError("RenderError")<{
   readonly code:
     | "MissingVariable"
     | "UnknownFilter"
+    | "UnknownTag"
     | "InvalidContext"
     | "ResourceLimitExceeded"
     | "InvalidOperation";
@@ -22,6 +23,11 @@ export class RenderError extends Data.TaggedError("RenderError")<{
   readonly span: Span;
 }> {}
 export class FilterFailure<E> extends Data.TaggedError("FilterFailure")<{
+  readonly name: string;
+  readonly cause: E;
+  readonly span: Span;
+}> {}
+export class TagFailure<E> extends Data.TaggedError("TagFailure")<{
   readonly name: string;
   readonly cause: E;
   readonly span: Span;

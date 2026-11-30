@@ -1,7 +1,13 @@
-import { Effect } from "effect";
+import { Clock, Effect, FiberRef } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
-import type { DateOptions, Filter, FilterCallContext } from "./Filter.js";
-import { stringify, type Value } from "./Value.js";
+import type { DateOptions, Filter, FilterCallContext, Signature } from "./Filter.js";
+import { isDate, stringify, type Value } from "./Value.js";
+
+export type { DateOptions };
+
+export const DEFAULT_DATE_FORMAT = "%A, %B %-e, %Y at %-l:%M %P %z";
+
+export const dateOptionsRef = FiberRef.unsafeMake<DateOptions>({});
 
 const months = [
   "January",
@@ -20,16 +26,16 @@ const months = [
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (value: number | string, width = 2, fill = "0") => String(value).padStart(width, fill);
 
-function parse(value: Value): Date | undefined {
+function parseDate(value: Value, nowMillis = Date.now()): Date | undefined {
   if (value === null) return undefined;
-  let milliseconds: number;
-  if (typeof value === "number") milliseconds = value * 1000;
-  else if (typeof value === "string") {
-    if (value === "now" || value === "today") milliseconds = Date.now();
-    else if (/^\d+$/.test(value)) milliseconds = Number(value) * 1000;
-    else milliseconds = Date.parse(value);
-  } else milliseconds = Number.NaN;
-  const date = new Date(milliseconds);
+  if (isDate(value)) return Number.isNaN(value.getTime()) ? undefined : value;
+  if (typeof value === "number") {
+    const date = new Date(value * 1000);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  }
+  if (typeof value !== "string") return undefined;
+  if (value === "now" || value === "today") return new Date(nowMillis);
+  const date = /^\d+$/.test(value) ? new Date(Number(value) * 1000) : new Date(Date.parse(value));
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
@@ -127,9 +133,9 @@ function format(
     t: "\t",
     n: "\n",
     "%": "%",
-    c: date.toLocaleString("en-US", { timeZone: "UTC" }),
-    x: date.toLocaleDateString("en-US", { timeZone: "UTC" }),
-    X: date.toLocaleTimeString("en-US", { timeZone: "UTC" }),
+    c: date.toLocaleString(locale, { timeZone: "UTC" }),
+    x: date.toLocaleDateString(locale, { timeZone: "UTC" }),
+    X: date.toLocaleTimeString(locale, { timeZone: "UTC" }),
   };
   return pattern.replace(
     /%([-_0^#:]+)?(\d+)?([EO])?(.)/g,
@@ -180,11 +186,13 @@ function run(
   name: string,
   value: Value,
   args: readonly Value[],
+  fiberOptions: DateOptions,
+  nowMillis: number,
   context?: FilterCallContext,
 ): Value {
-  const date = parse(value);
+  const date = parseDate(value, nowMillis);
   if (!date) return value;
-  const options: DateOptions = context?.date ?? {};
+  const options: DateOptions = context?.date ?? fiberOptions;
   const explicit = name === "date" && args.length > 1 && !context?.missingArguments[1];
   let timezone: Value | undefined = explicit
     ? context?.nilArguments?.[1]
@@ -197,7 +205,7 @@ function run(
       ? 0
       : zone
         ? (zone[2] === "+" ? -1 : 1) * (Number(zone[3]) * 60 + Number(zone[4]))
-        : undefined;
+        : date.getTimezoneOffset();
   }
   const offset = timezoneOffset(date, timezone);
   const display = new Date(date.getTime() - offset * 60_000);
@@ -214,11 +222,7 @@ function run(
       context?.allocationLimit,
     );
   if (name === "date")
-    return fmt(
-      args[0] == null
-        ? (options.dateFormat ?? "%A, %B %-e, %Y at %-l:%M %P %z")
-        : stringify(args[0]),
-    );
+    return fmt(args[0] == null ? (options.dateFormat ?? DEFAULT_DATE_FORMAT) : stringify(args[0]));
   if (name === "date_to_xmlschema") return fmt("%Y-%m-%dT%H:%M:%S%:z");
   if (name === "date_to_rfc822") return fmt("%a, %d %b %Y %H:%M:%S %z");
   const monthCode = name === "date_to_string" ? "%b" : "%B";
@@ -234,11 +238,11 @@ function allocation(
   args: readonly Value[],
   context: FilterCallContext,
 ): number {
-  if (!parse(value)) return typeof value === "string" ? value.length : 0;
+  if (!parseDate(value)) return typeof value === "string" ? value.length : 0;
   const pattern =
     name === "date"
       ? args[0] == null
-        ? (context.date?.dateFormat ?? "%A, %B %-e, %Y at %-l:%M %P %z")
+        ? (context.date?.dateFormat ?? DEFAULT_DATE_FORMAT)
         : stringify(args[0])
       : "%Y-%m-%dT%H:%M:%S%:z";
   let size = pattern.length + (typeof value === "string" ? value.length : 0);
@@ -248,6 +252,43 @@ function allocation(
   }
   return size;
 }
+
+const signatures: Record<string, Signature> = {
+  date: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["any", "any"],
+  },
+  date_to_xmlschema: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 0,
+  },
+  date_to_rfc822: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 0,
+  },
+  date_to_string: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["string", "string"],
+  },
+  date_to_long_string: {
+    input: "any",
+    output: "unknown",
+    minArgs: 0,
+    maxArgs: 2,
+    positionalArguments: ["string", "string"],
+  },
+};
+
 export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
   "date",
   "date_to_xmlschema",
@@ -257,17 +298,18 @@ export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
 ].map((name) => [
   name,
   {
-    signature: {
-      input: "any",
-      output: "unknown",
-      minArgs: 0,
-      maxArgs: name === "date" ? 2 : name.endsWith("string") ? 2 : 0,
-    },
+    signature: signatures[name]!,
     allocation: (value, args, context) => allocation(name, value, args, context),
     run: (value, args, _named, context) =>
-      Effect.try({
-        try: () => run(name, value, args, context),
-        catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
-      }),
+      Effect.flatMap(FiberRef.get(dateOptionsRef), (options) =>
+        Effect.flatMap(
+          value === "now" || value === "today" ? Clock.currentTimeMillis : Effect.succeed(0),
+          (nowMillis) =>
+            Effect.try({
+              try: () => run(name, value, args, options, nowMillis, context),
+              catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
+            }),
+        ),
+      ),
   },
 ]);

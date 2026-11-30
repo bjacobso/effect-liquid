@@ -34,14 +34,28 @@ export const filters: readonly (readonly [string, NativeFilter<BuiltinFilterErro
   [
     "sha256",
     {
-      signature: { input: "any", output: "string", minArgs: 0, maxArgs: 0 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 0,
+        maxArgs: 0,
+        coercion: { input: "string" },
+      },
       run: (value) => digest(stringify(value)),
     },
   ],
   [
     "hmac_sha256",
     {
-      signature: { input: "any", output: "string", minArgs: 0, maxArgs: 1 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 0,
+        maxArgs: 1,
+        argument: "string",
+        positionalArguments: ["string"],
+        coercion: { input: "string", arguments: ["string"] },
+      },
       run: (value, args) => hmac(stringify(value), stringify(args[0])),
     },
   ],

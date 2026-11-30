@@ -149,9 +149,7 @@ it.each([false, true])("interrupts empty large loops (stream=%s)", async (stream
 it.each(["ascii", "é", "漢", "😀", "\ud800", "\udc00", "\ud800A\udc00", "\ud800😀"])(
   "counts UTF-8 output exactly for %j",
   async (value) => {
-    const document = await Effect.runPromise(
-      Liquid.parse("{% capture x %}{{ value }}{% endcapture %}{{ x }}"),
-    );
+    const document = await Effect.runPromise(Liquid.parse("{{ value }}{{ value }}"));
     const bytes = new TextEncoder().encode(value).length * 2;
     for (const stream of [false, true]) {
       const render = stream
@@ -159,7 +157,7 @@ it.each(["ascii", "é", "漢", "😀", "\ud800", "\udc00", "\ud800A\udc00", "\ud
         : Liquid.render(document, { value });
       const provide = (maxOutputBytes: number) =>
         Effect.provide(Layer.merge(Render.layer({ maxOutputBytes }), Loader.memory()));
-      expect(await Effect.runPromise(render.pipe(provide(bytes)))).toBe(value);
+      expect(await Effect.runPromise(render.pipe(provide(bytes)))).toBe(`${value}${value}`);
       const result = await Effect.runPromise(Effect.either(render.pipe(provide(bytes - 1))));
       expect(Either.isLeft(result) && result.left.message).toBe("Output limit exceeded");
     }

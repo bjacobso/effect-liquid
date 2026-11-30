@@ -55,7 +55,13 @@ export const filters: readonly (readonly [string, NativeFilter])[] = operations.
   ([name, operation]) => [
     name,
     {
-      signature: { input: "any", output: "string", minArgs: 0, maxArgs: 0 },
+      signature: {
+        input: "any",
+        output: "string",
+        minArgs: 0,
+        maxArgs: 0,
+        coercion: { input: "string" },
+      },
       run: (value) => Effect.sync(() => operation(stringify(value))),
     },
   ],

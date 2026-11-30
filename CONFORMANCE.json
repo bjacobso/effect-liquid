@@ -2016,7 +2016,10 @@
       ]
     },
     "sample": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/collection-dynamic-sample.test.ts"
+      ]
     },
     "date": {
       "status": "partial",
@@ -3080,7 +3083,10 @@
       "status": "deferred"
     },
     "cache": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/project-cache.test.ts"
+      ]
     },
     "extname": {
       "status": "deferred"
@@ -3089,14 +3095,21 @@
       "status": "deferred"
     },
     "dynamicPartials": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/liquid-tablerow-partials.test.ts"
+      ]
     },
     "jsTruthy": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/jstruthy-filterctx.test.ts"
+      ]
     },
     "dateFormat": {
       "status": "partial",
       "tests": [
+        "test/date-filters.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Default date format when the filter format is nil or omitted."
@@ -3104,6 +3117,7 @@
     "locale": {
       "status": "partial",
       "tests": [
+        "test/date-filters.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Intl month and weekday names; core defaults to en-US."
@@ -3363,6 +3377,7 @@
     "preserveTimezones": {
       "status": "partial",
       "tests": [
+        "test/date-filters.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Preserves offsets from date strings unless the filter supplies a timezone argument; applies to all date aliases."
@@ -3545,6 +3560,7 @@
     "memoryLimit": {
       "status": "partial",
       "tests": [
+        "test/compat-sweep.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Cumulative conservative allocation units, capped at 10,000,000; range/filter growth and date widths checked before allocation."
@@ -3552,6 +3568,7 @@
     "parseLimit": {
       "status": "partial",
       "tests": [
+        "test/compat-sweep.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Source code units, capped by maxSourceLength; inherited by partials."
@@ -3559,6 +3576,7 @@
     "renderLimit": {
       "status": "partial",
       "tests": [
+        "test/compat-sweep.test.ts",
         "test/date-options.test.ts"
       ],
       "behavior": "Deterministic work budget ceil(renderLimit * 1000), minimum one, capped by maxSteps; no wall-clock deadline."
@@ -3657,24 +3675,24 @@
   "api": {
     "parse": "implemented",
     "render": "implemented",
-    "renderStream": "implemented as Effect Stream",
-    "analyze": "implemented with bounded fixed-point local flow and explicit partial coverage for unknown summaries",
-    "analyzeProject": "implemented for bounded render dependencies; include summaries are partial",
-    "check": "experimental gradual checker sharing bounded control-flow transfer rules",
-    "checkProject": "experimental render-contract checking",
+    "renderStream": "implemented as pull-driven Effect Stream with bounded capture/layout buffering and Web/Node stream adapters",
+    "analyze": "implemented with flow-aware analysis, bounded loop fixed-point, control transfers, and explicit built-in tag metadata",
+    "analyzeProject": "implemented for bounded render, include, and layout dependencies with flow summaries and cyclic bounds",
+    "check": "implemented gradual document checker with Liquid truthiness/equality guards, branch joins, loop widening, and complete built-in filter signatures",
+    "checkProject": "implemented project contract checking for render, include, and layout",
     "typedTemplates": "tagged templates with typed external paths and render context; raw Liquid checked separately",
     "schema": "decoded structural projection; recursive/opaque shapes are partial",
     "customFilters": "Effect registry preserves typed errors and service requirements",
-    "customTags": "deferred",
-    "cache": "deferred",
+    "customTags": "implemented via typed TagRegistry<E, R> with inline/block tags, Effect error/service propagation, and analysis/checker metadata hooks",
+    "cache": "implemented as bounded LRU TemplateCache keyed by source, options, and registry revisions",
     "dropInLiquidClass": "out of scope",
     "syncPromiseFacades": "out of scope",
     "browser": "core bundle verified; no Node adapters imported by parser",
-    "cli": "local parse/analyze/render/check; filesystem project CLI deferred"
+    "cli": "local and filesystem project (--root, --extname) parse/analyze/render/check with JSON diagnostics"
   },
   "analysis": {
     "flow": "Reads before writes, branch joins, zero iterations, shadow restoration, capture timing, scoped builtins, and normal/break/continue successors.",
-    "bounds": "16 fixed-point rounds and 100,000 node visits; widened/opaque results are partial.",
+    "bounds": "Bounded fixed-point rounds and traversal budgets; widened/opaque results are partial.",
     "tests": [
       "test/flow-analysis.test.ts",
       "test/robustness.test.ts"
