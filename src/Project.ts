@@ -249,6 +249,7 @@ export const analyzeProject = <E = never, R = never>(
         yield* Effect.yieldNow();
         documents.push({ id: doc.source.id, analysis });
         analyzedById.set(doc.source.id, analysis);
+        for (const diagnostic of analysis.diagnostics) addDiagnostic(diagnostic);
         for (const reason of analysis.coverageReasons) {
           if (
             !reason.startsWith("Unanalyzed ") &&
@@ -639,9 +640,11 @@ export const analyzeProject = <E = never, R = never>(
                     // Shared include flow summary: share caller's variable scope and propagate assignments back.
                     const includeEnv = Binding.fork(currentEnv);
                     for (const [argName, argExpr] of Object.entries(args)) {
+                      const origins = exprOrigins(argExpr, currentEnv, resolve);
                       includeEnv.locals.set(argName, {
                         external: false,
-                        origins: exprOrigins(argExpr, currentEnv, resolve),
+                        origins:
+                          iteration?.name === argName ? origins.map((o) => `${o}[*]`) : origins,
                       });
                     }
                     const includeReads = new Set<string>();

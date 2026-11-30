@@ -128,6 +128,7 @@ export const analyze = <E = never, R = never>(
     let embeddedDepth = 0;
     let dryRunSteps = 0;
     let budgetExceeded = false;
+    const reads = new Map<string, number>();
     const boundOrigins = (origins: readonly string[]): string[] => {
       const deduped = unique(origins);
       if (deduped.length > MAX_ORIGIN_COUNT) return [];
@@ -164,9 +165,24 @@ export const analyze = <E = never, R = never>(
       }
       return { ids: [id], external: false, origins: boundOrigins(origins) };
     };
-    const provenance = (e: Expression, env: Binding.Flow<Slot>): string[] => {
+    const provenance = (e: Expression, env: Binding.Flow<Slot>, recording = true): string[] => {
+      if (e._tag === "Filter") {
+        const metadata = registry.filters.get(e.name)?.analysis;
+        if (metadata?.provenance === "input") return provenance(e.input, env, recording);
+        if (recording && (!metadata || metadata.provenance === "unknown")) {
+          const message = `Unknown transformation provenance: ${e.name} at ${e.span.start}`;
+          reasons.push(message);
+          diagnostics.push({
+            code: "UnknownTransformation",
+            severity: "warning",
+            message,
+            span: e.span,
+          });
+        }
+        return [];
+      }
       if (e._tag === "Access") {
-        const base = provenance(e.receiver, env);
+        const base = provenance(e.receiver, env, recording);
         if (!base.length) return [];
         const suffix = path(e).slice(path(e.receiver).length);
         return boundOrigins(base.map((p) => p + suffix));
@@ -208,16 +224,26 @@ export const analyze = <E = never, R = never>(
         }
         case "Lookup": {
           const slot = Binding.read(env, e.root);
-          occurrences.push({
-            id: `${document.source.id}:read:${occurrences.length}`,
+          const key = `${e.span.start}:${e.span.end}:${path(e)}:${control.join("/")}`;
+          const previousIndex = reads.get(key);
+          const previous = previousIndex === undefined ? undefined : occurrences[previousIndex];
+          const occurrence: Occurrence = {
+            id: previous?.id ?? `${document.source.id}:read:${occurrences.length}`,
             path: path(e),
             expression: e,
             span: e.span,
-            bindings: slot?.ids ?? [],
-            external: !slot || slot.external,
-            derivedPaths: slot ? provenance(e, env) : [],
+            bindings: unique([...(previous?.bindings ?? []), ...(slot?.ids ?? [])]),
+            external: !!previous?.external || !slot || slot.external,
+            derivedPaths: unique([
+              ...(previous?.derivedPaths ?? []),
+              ...(slot ? provenance(e, env) : []),
+            ]),
             control,
-          });
+          };
+          if (previousIndex === undefined) {
+            reads.set(key, occurrences.length);
+            occurrences.push(occurrence);
+          } else occurrences[previousIndex] = occurrence;
           for (const s of e.segments) expression(s, env, control, recording);
           break;
         }
@@ -477,7 +503,14 @@ export const analyze = <E = never, R = never>(
             expression(n.expression, current, control, recording);
             current.values.set(
               n.name,
-              declare(n, n.name, "assign", n.span, provenance(n.expression, current), recording),
+              declare(
+                n,
+                n.name,
+                "assign",
+                n.span,
+                provenance(n.expression, current, recording),
+                recording,
+              ),
             );
             break;
           case "Capture": {
@@ -567,6 +600,7 @@ export const analyze = <E = never, R = never>(
             if (n.limit) expression(n.limit, current, control, recording);
             if (n.offset) expression(n.offset, current, control, recording);
             if (n._tag === "TableRow" && n.cols) expression(n.cols, current, control, recording);
+            const shape = Binding.loopShape(n);
             let header = Binding.fork(current);
             header.locals.set(
               n.name,
@@ -575,7 +609,7 @@ export const analyze = <E = never, R = never>(
                 n.name,
                 "loop",
                 n.span,
-                provenance(n.collection, current).map((p) => `${p}[*]`),
+                provenance(n.collection, current, recording).map((p) => `${p}[*]`),
                 recording,
               ),
             );
@@ -585,76 +619,91 @@ export const analyze = <E = never, R = never>(
               ...control,
               `${n._tag === "TableRow" ? "tablerow" : "for"}:${n.span.start}`,
             ];
-            let converged = false;
-            for (let iter = 0; iter < MAX_LOOP_ITERATIONS; iter++) {
-              const iterRes = body(n.body, Binding.fork(header), loopControl, false);
-              if (budgetExceeded) break;
-              const backEdges = [...(iterRes.normal ? [iterRes.normal] : []), ...iterRes.continues];
-              if (backEdges.length === 0) {
-                converged = true;
-                break;
+            let loopExits: Binding.Flow<Slot>[] = [];
+            if (shape.body) {
+              let widenedOrigins = false;
+              let converged = !shape.repeat;
+              if (shape.repeat) {
+                for (let iter = 0; iter < MAX_LOOP_ITERATIONS; iter++) {
+                  const iterRes = body(n.body, Binding.fork(header), loopControl, false);
+                  if (budgetExceeded) break;
+                  const backEdges = [
+                    ...(iterRes.normal ? [iterRes.normal] : []),
+                    ...iterRes.continues,
+                  ];
+                  if (backEdges.length === 0) {
+                    converged = true;
+                    break;
+                  }
+                  const nextHeader = Binding.joinInto(header, [header, ...backEdges], merge);
+                  if (Binding.valuesEqual(header, nextHeader, slotEquals)) {
+                    converged = true;
+                    break;
+                  }
+                  if (iter >= WIDEN_ORIGINS_AFTER) {
+                    for (const [name, nextSlot] of nextHeader.values) {
+                      const prevSlot = header.values.get(name);
+                      if (
+                        prevSlot &&
+                        prevSlot.external === nextSlot.external &&
+                        sameStrings(prevSlot.ids, nextSlot.ids) &&
+                        !sameStrings(prevSlot.origins, nextSlot.origins)
+                      ) {
+                        nextHeader.values.set(name, { ...nextSlot, origins: [] });
+                        widenedOrigins = true;
+                      }
+                    }
+                  }
+                  header = nextHeader;
+                }
               }
-              const nextHeader = Binding.joinInto(header, [header, ...backEdges], merge);
-              if (Binding.valuesEqual(header, nextHeader, slotEquals)) {
-                converged = true;
-                break;
+              if (widenedOrigins && recording) {
+                reasons.push(`Loop provenance widening at ${n.span.start}`);
               }
-              if (iter >= WIDEN_ORIGINS_AFTER) {
-                for (const [name, nextSlot] of nextHeader.values) {
-                  const prevSlot = header.values.get(name);
-                  if (
-                    prevSlot &&
-                    prevSlot.external === nextSlot.external &&
-                    sameStrings(prevSlot.ids, nextSlot.ids) &&
-                    !sameStrings(prevSlot.origins, nextSlot.origins)
-                  ) {
-                    nextHeader.values.set(name, { ...nextSlot, origins: [] });
+              if (!converged) {
+                for (const [name, slot] of header.values) {
+                  if (!slotEquals(slot, current.values.get(name))) {
+                    header.values.set(name, { ...slot, external: true, origins: [] });
                   }
                 }
-              }
-              header = nextHeader;
-            }
-            if (!converged) {
-              for (const [name, slot] of header.values) {
-                if (!slotEquals(slot, current.values.get(name))) {
-                  header.values.set(name, { ...slot, external: true, origins: [] });
+                if (recording) {
+                  reasons.push(
+                    budgetExceeded
+                      ? `Analysis fixed-point work limit exceeded at ${n.span.start}`
+                      : `Loop provenance widening at ${n.span.start}`,
+                  );
                 }
               }
-              if (recording) {
-                reasons.push(
-                  budgetExceeded
-                    ? `Analysis fixed-point work limit exceeded at ${n.span.start}`
-                    : `Loop fixed-point iteration limit exceeded at ${n.span.start}`,
-                );
+              const finalRes = body(n.body, Binding.fork(header), loopControl, recording);
+              if (
+                n._tag === "TableRow" &&
+                recording &&
+                (finalRes.breaks.length > 0 || finalRes.continues.length > 0)
+              ) {
+                reasons.push(`TableRow loop control flow is conservative at ${n.span.start}`);
               }
+              loopExits = [
+                ...(finalRes.normal ? [finalRes.normal] : []),
+                ...finalRes.breaks,
+                ...finalRes.continues,
+              ];
             }
-            const finalRes = body(n.body, Binding.fork(header), loopControl, recording);
-            if (
-              n._tag === "TableRow" &&
-              recording &&
-              (finalRes.breaks.length > 0 || finalRes.continues.length > 0)
-            ) {
-              reasons.push(`TableRow loop control flow is conservative at ${n.span.start}`);
-            }
-            const loopExits: Binding.Flow<Slot>[] = [
-              ...(finalRes.normal ? [finalRes.normal] : []),
-              ...finalRes.breaks,
-              ...finalRes.continues,
-            ];
             if (n._tag === "For") {
-              const otherwiseRes = body(
-                n.otherwise,
-                Binding.fork(current),
-                [...control, `else:${n.span.start}`],
-                recording,
-              );
-              if (otherwiseRes.normal) loopExits.push(otherwiseRes.normal);
-              breaks.push(...otherwiseRes.breaks);
-              continues.push(...otherwiseRes.continues);
+              if (shape.empty) {
+                const otherwiseRes = body(
+                  n.otherwise,
+                  Binding.fork(current),
+                  [...control, `else:${n.span.start}`],
+                  recording,
+                );
+                if (otherwiseRes.normal) loopExits.push(otherwiseRes.normal);
+                breaks.push(...otherwiseRes.breaks);
+                continues.push(...otherwiseRes.continues);
+              }
               if (n.limit || n.offset || n.offsetContinue) {
                 loopExits.push(Binding.fork(current));
               }
-            } else {
+            } else if (shape.empty) {
               loopExits.push(Binding.fork(current));
             }
             current = loopExits.length ? Binding.joinInto(current, loopExits, merge) : undefined;
@@ -728,8 +777,12 @@ export const analyze = <E = never, R = never>(
       externalRoots: unique(external.map((o) => o.expression.root)),
       externalPaths: unique(external.map((o) => o.path)),
       derivedInputPaths: unique(occurrences.flatMap((o) => o.derivedPaths)),
-      dependencies,
-      diagnostics,
+      dependencies: [
+        ...new Map(dependencies.map((d) => [`${d.span.start}:${d.span.end}`, d])).values(),
+      ],
+      diagnostics: [
+        ...new Map(diagnostics.map((d) => [`${d.code}:${d.span.start}:${d.message}`, d])).values(),
+      ],
       coverage: reasons.length ? "partial" : "complete",
       coverageReasons: unique(reasons),
     };

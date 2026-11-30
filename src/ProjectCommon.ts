@@ -8,6 +8,7 @@ import type { DependencyRevision, TemplateCache } from "./TemplateLoader.js";
 import * as T from "./Type.js";
 
 export const docParseOptions = (doc: Document): ParseOptions => ({
+  ...(doc.parseLimit === undefined ? {} : { parseLimit: doc.parseLimit }),
   ...doc.whitespace,
   ...doc.delimiters,
   groupedExpressions: doc.groupedExpressions ?? false,
@@ -61,7 +62,10 @@ export const assemblePartialArgs = (
     args[withKey] = node.with.value;
   }
   const iteration = node.for
-    ? { name: node.for.alias ?? "undefined", collection: node.for.value }
+    ? {
+        name: node.for.alias ?? (node.mode === "include" ? (target ?? "undefined") : "undefined"),
+        collection: node.for.value,
+      }
     : undefined;
   if (iteration) args[iteration.name] = iteration.collection;
   return { args, iteration };
@@ -71,6 +75,7 @@ export const diagnosticKey = (diagnostic: Diagnostic): string =>
   `${diagnostic.code}:${diagnostic.span.sourceId}:${diagnostic.span.start}:${diagnostic.span.end}:${diagnostic.message}`;
 
 const baseLoopFields = {
+  name: T.string,
   index: T.number,
   index0: T.number,
   rindex: T.number,
@@ -113,7 +118,13 @@ export const sequenceElementMembers = (
         : onOther(member),
   );
 
-export const iterationItemType = (type: T.Type): T.Type =>
+export const iterationItemType = (type: T.Type, mode: "render" | "include" = "render"): T.Type =>
   T.union(
-    ...sequenceElementMembers(type, (member) => (member._tag === "String" ? T.string : T.unknown)),
+    ...sequenceElementMembers(type, (member) =>
+      mode === "include" && member._tag !== "Nil" && member._tag !== "Missing"
+        ? member
+        : member._tag === "String"
+          ? T.string
+          : T.unknown,
+    ),
   );

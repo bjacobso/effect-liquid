@@ -255,7 +255,6 @@ export const checkProject = <E = never, R = never>(
     ): Effect.Effect<Map<string, T.Type>, LoadError | ParseError, TemplateLoader> =>
       Effect.gen(function* () {
         yield* Effect.yieldNow();
-
         const processNodes = (
           nodes: readonly Node[],
           initialContext: T.Type,
@@ -301,9 +300,10 @@ export const checkProject = <E = never, R = never>(
                 for (const [name, arg] of Object.entries(args)) {
                   const type =
                     res.expressionTypes[`${arg.span.start}:${arg.span.end}`] ?? T.unknown;
-                  argFields[name] = iteration?.name === name ? iterationItemType(type) : type;
+                  argFields[name] =
+                    iteration?.name === name ? iterationItemType(type, node.mode) : type;
                 }
-                if (iteration) argFields.forloop = forloopType;
+                if (node.mode === "render" && iteration) argFields.forloop = forloopType;
 
                 const explicitContract =
                   options.contracts?.[source.id] ?? options.contracts?.[target];

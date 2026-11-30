@@ -35,6 +35,7 @@ export const delimiterKeys = [
 ] as const;
 export interface ParseOptions extends WhitespaceOptions, DelimiterOptions {
   readonly groupedExpressions?: boolean;
+  readonly parseLimit?: number;
   readonly maxSourceLength?: number;
   readonly maxTokens?: number;
   readonly maxDepth?: number;
@@ -57,6 +58,8 @@ export const lex = (
         new ParseError({ message: "Invalid delimiters", span: span(source.id, 0, 0) }),
       );
     for (const [key, value] of Object.entries(options)) {
+      if (key === "parseLimit" && typeof value === "number" && Number.isFinite(value) && value >= 0)
+        continue;
       if (["groupedExpressions", ...whitespaceKeys].includes(key) && typeof value === "boolean")
         continue;
       if (
@@ -73,7 +76,9 @@ export const lex = (
           new ParseError({ message: `Invalid parse limit: ${key}`, span: span(source.id, 0, 0) }),
         );
     }
-    if (text.length > (options.maxSourceLength ?? 1_000_000))
+    if (
+      text.length > Math.min(options.maxSourceLength ?? 1_000_000, options.parseLimit ?? 1_000_000)
+    )
       return yield* Effect.fail(
         new ParseError({
           message: "Source length limit exceeded",
@@ -89,11 +94,12 @@ export const lex = (
     let trimNext = false;
     let trimBarrier = false;
     let work = 0;
+    let commentStart: number | undefined;
     const addText = (start: number, end: number) => {
       let value = text.slice(start, end);
       if (trimNext) value = trimRight(value);
       trimNext = false;
-      if (value) {
+      if (value && commentStart === undefined) {
         tokens.push({
           kind: "text",
           text: value,
@@ -156,93 +162,49 @@ export const lex = (
       i += close.length;
       trimNext = trim || !!(kind === "tag" ? options.trimTagRight : options.trimOutputRight);
       const tag = content.trim();
-      const isComment = tag === "comment" || /^comment\}/.test(tag);
-      if (kind === "tag" && (tag === "raw" || isComment)) {
+      if (kind === "tag" && commentStart !== undefined) {
+        if (!/^\s*[A-Za-z_#][\w-]*/.test(content))
+          return yield* Effect.fail(
+            new ParseError({ message: "Invalid comment-body tag", span: span(source.id, open, i) }),
+          );
+        if (/^endcomment(?:\b|\})/.test(tag)) {
+          commentStart = undefined;
+          trimBarrier = true;
+          continue;
+        }
+      }
+      if (
+        kind === "tag" &&
+        (tag === "comment" || tag.startsWith("comment}")) &&
+        commentStart === undefined
+      ) {
+        commentStart = open;
+        trimBarrier = true;
+      } else if (kind === "tag" && tag === "raw") {
         const bodyStart = i;
         const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const openPattern = escapeRegex(tagLeft);
-        const closePattern = escapeRegex(tagRight);
-        if (isComment) {
-          const endCommentPattern = new RegExp(
-            `^${openPattern}(-)?\\s*endcomment(?:\\}(?:(?!-?${closePattern})[\\s\\S])*?|\\b(?:(?!${openPattern}|-?${closePattern})[\\s\\S])*?)(-)?${closePattern}`,
+        const endPattern = new RegExp(
+          `${escapeRegex(tagLeft)}(-)?\\s*endraw\\s*(-)?${escapeRegex(tagRight)}`,
+          "g",
+        );
+        endPattern.lastIndex = i;
+        const match = endPattern.exec(text);
+        if (!match)
+          return yield* Effect.fail(
+            new ParseError({ message: "Unclosed raw", span: span(source.id, open, i) }),
           );
-          const rawOpenPattern = new RegExp(`^${openPattern}-?\\s*raw\\s*-?${closePattern}`);
-          const rawEndPattern = new RegExp(
-            `${openPattern}(-)?\\s*endraw\\s*(-)?${closePattern}`,
-            "g",
-          );
-          let matched = false;
-          let closeTrim = false;
-          while (i < text.length) {
-            if (i % 8192 === 0) yield* Effect.yieldNow();
-            if (text.startsWith(tagLeft, i)) {
-              const slice = text.slice(i);
-              const endMatch = endCommentPattern.exec(slice);
-              if (endMatch) {
-                closeTrim = !!endMatch[2];
-                i += endMatch[0].length;
-                matched = true;
-                break;
-              }
-              const rawOpenMatch = rawOpenPattern.exec(slice);
-              if (rawOpenMatch) {
-                const rawStart = i;
-                rawEndPattern.lastIndex = i + rawOpenMatch[0].length;
-                const rawEndMatch = rawEndPattern.exec(text);
-                if (!rawEndMatch)
-                  return yield* Effect.fail(
-                    new ParseError({
-                      message: "Unclosed raw",
-                      span: span(source.id, rawStart, text.length),
-                    }),
-                  );
-                i = rawEndMatch.index + rawEndMatch[0].length;
-                continue;
-              }
-              i += tagLeft.length;
-              continue;
-            }
-            if (text.startsWith(outputLeft, i)) {
-              const outputStart = i;
-              const endOut = text.indexOf(outputRight, i + outputLeft.length);
-              if (endOut < 0)
-                return yield* Effect.fail(
-                  new ParseError({
-                    message: "Unclosed output",
-                    span: span(source.id, outputStart, text.length),
-                  }),
-                );
-              i = endOut + outputRight.length;
-              continue;
-            }
-            i++;
-          }
-          if (!matched)
-            return yield* Effect.fail(
-              new ParseError({ message: "Unclosed comment", span: span(source.id, open, i) }),
-            );
-          trimNext = closeTrim || !!options.trimTagRight;
-          trimBarrier = true;
-        } else {
-          const endPattern = new RegExp(`${openPattern}(-)?\\s*endraw\\s*(-)?${closePattern}`, "g");
-          endPattern.lastIndex = i;
-          const match = endPattern.exec(text);
-          if (!match)
-            return yield* Effect.fail(
-              new ParseError({ message: "Unclosed raw", span: span(source.id, open, i) }),
-            );
-          trimNext = trim;
-          addText(bodyStart, match.index);
-          if (match[1]) {
-            const last = tokens[tokens.length - 1];
-            if (last?.kind === "text")
-              tokens[tokens.length - 1] = { ...last, text: trimLeft(last.text) };
-          }
-          trimNext = !!match[2] || !!options.trimTagRight;
-          i = match.index + match[0].length;
-          trimBarrier = true;
-        }
-      } else tokens.push({ kind, text: content, offset, span: span(source.id, open, i) });
+        // Ruby accepts marked endraw delimiters. Both engines preserve literal body whitespace.
+        trimNext = false;
+        addText(bodyStart, match.index);
+        trimNext = !!match[2] || !!options.trimTagRight;
+        i = match.index + match[0].length;
+        trimBarrier = true;
+      } else if (commentStart === undefined)
+        tokens.push({ kind, text: content, offset, span: span(source.id, open, i) });
     }
+    if (commentStart !== undefined)
+      return yield* Effect.fail(
+        new ParseError({ message: "Unclosed comment", span: span(source.id, commentStart, i) }),
+      );
     return tokens;
   });

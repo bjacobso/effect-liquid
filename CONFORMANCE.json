@@ -156,7 +156,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "include": {
@@ -184,7 +185,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "render": {
@@ -296,7 +298,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "if": {
@@ -408,7 +411,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "tablerow": {
@@ -436,7 +440,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "unless": {
@@ -1642,7 +1647,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     "where": {
@@ -2040,7 +2046,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/date-options.test.ts"
       ]
     },
     "date_to_xmlschema": {
@@ -2068,7 +2075,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/date-options.test.ts"
       ]
     },
     "date_to_rfc822": {
@@ -2096,7 +2104,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/date-options.test.ts"
       ]
     },
     "date_to_string": {
@@ -2124,7 +2133,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/date-options.test.ts"
       ]
     },
     "date_to_long_string": {
@@ -2152,7 +2162,8 @@
         "test/render-options.test.ts",
         "test/interpolated-partials.test.ts",
         "test/layout.test.ts",
-        "test/parser-compat.test.ts"
+        "test/parser-compat.test.ts",
+        "test/date-options.test.ts"
       ]
     },
     "append": {
@@ -3098,14 +3109,18 @@
     "dateFormat": {
       "status": "partial",
       "tests": [
-        "test/date-filters.test.ts"
-      ]
+        "test/date-filters.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Default date format when the filter format is nil or omitted."
     },
     "locale": {
       "status": "partial",
       "tests": [
-        "test/date-filters.test.ts"
-      ]
+        "test/date-filters.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Intl month and weekday names; core defaults to en-US."
     },
     "trimTagRight": {
       "status": "partial",
@@ -3362,8 +3377,10 @@
     "preserveTimezones": {
       "status": "partial",
       "tests": [
-        "test/date-filters.test.ts"
-      ]
+        "test/date-filters.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Preserves offsets from date strings unless the filter supplies a timezone argument; applies to all date aliases."
     },
     "strictFilters": {
       "status": "partial",
@@ -3506,7 +3523,8 @@
       ]
     },
     "keepOutputType": {
-      "status": "deferred"
+      "status": "deferred",
+      "rationale": "Deferred: render returns Effect<string> and renderStream emits strings. A separate typed-output API needs an owner-approved contract; configuration cannot silently widen existing return types."
     },
     "operators": {
       "status": "deferred"
@@ -3542,20 +3560,26 @@
     "memoryLimit": {
       "status": "partial",
       "tests": [
-        "test/compat-sweep.test.ts"
-      ]
+        "test/compat-sweep.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Cumulative conservative allocation units, capped at 10,000,000; range/filter growth and date widths checked before allocation."
     },
     "parseLimit": {
       "status": "partial",
       "tests": [
-        "test/compat-sweep.test.ts"
-      ]
+        "test/compat-sweep.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Source code units, capped by maxSourceLength; inherited by partials."
     },
     "renderLimit": {
       "status": "partial",
       "tests": [
-        "test/compat-sweep.test.ts"
-      ]
+        "test/compat-sweep.test.ts",
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Deterministic work budget ceil(renderLimit * 1000), minimum one, capped by maxSteps; no wall-clock deadline."
     },
     "outputEscape": {
       "status": "partial",
@@ -3584,6 +3608,13 @@
         "test/layout.test.ts",
         "test/parser-compat.test.ts"
       ]
+    },
+    "timezoneOffset": {
+      "status": "partial",
+      "tests": [
+        "test/date-options.test.ts"
+      ],
+      "behavior": "Numeric minute offset or IANA timezone; explicit filter arguments override configuration."
     }
   },
   "syntax": {
@@ -3608,14 +3639,15 @@
     },
     {
       "feature": "raw trim delimiters",
-      "behavior": "Accepts trimmed endraw delimiters that the pinned oracle rejects.",
+      "behavior": "Uses Ruby raw delimiters: accepts trimmed endraw, preserves literal body whitespace, and closes at a complete endraw tag rather than an earlier malformed opener.",
       "tests": [
-        "test/conformance.test.ts"
+        "test/conformance.test.ts",
+        "test/roadmap-compat.test.ts"
       ]
     },
     {
       "feature": "resource limits",
-      "behavior": "Finite limits with typed errors and cancellation checkpoints; units/defaults are independent of LiquidJS."
+      "behavior": "Finite limits with typed errors and interruption checkpoints. parseLimit maps to source code units; renderLimit maps to bounded deterministic work rather than elapsed time; memoryLimit uses conservative cumulative allocation units. Existing finite defaults remain caps."
     },
     {
       "feature": "duplicate named arguments",
@@ -3631,6 +3663,13 @@
     {
       "feature": "numeric non-finite results",
       "behavior": "Rejected by the finite Liquid value boundary instead of printing Infinity/NaN."
+    },
+    {
+      "feature": "include iteration and aliases",
+      "behavior": "Ruby include for loops (scalar records render once) and with/as aliases; implicit item name is the evaluated template name, and forloop is inherited. LiquidJS 10.29.0 instead treats for/as words as boolean hash arguments and renders once.",
+      "tests": [
+        "test/roadmap-compat.test.ts"
+      ]
     }
   ],
   "api": {
@@ -3650,5 +3689,14 @@
     "syncPromiseFacades": "out of scope",
     "browser": "core bundle verified; no Node adapters imported by parser",
     "cli": "local and filesystem project (--root, --extname) parse/analyze/render/check with JSON diagnostics"
+  },
+  "analysis": {
+    "flow": "Reads before writes, branch joins, zero iterations, shadow restoration, capture timing, scoped builtins, and normal/break/continue successors.",
+    "bounds": "Bounded fixed-point rounds and traversal budgets; widened/opaque results are partial.",
+    "tests": [
+      "test/flow-analysis.test.ts",
+      "test/robustness.test.ts"
+    ],
+    "remaining": "Shared include/project cycles, counter seeds, table-row control quirks, and unknown transformation provenance."
   }
 }

@@ -41,6 +41,7 @@ export const check = <E = never, R = never>(
     const diagnostics: Diagnostic[] = [];
     const reasons = new Set<string>();
     let embeddedDepth = 0;
+    let flowWork = 0;
     const strict = options.mode !== "compatibility";
     const report = (
       code: string,
@@ -565,7 +566,8 @@ export const check = <E = never, R = never>(
     };
     const infer = (e: Expression, env: Binding.Flow<T.Type>, guard = false): T.Type => {
       const type = inferRaw(e, env, guard);
-      expressionTypes[`${e.span.start}:${e.span.end}`] = type;
+      const key = `${e.span.start}:${e.span.end}`;
+      expressionTypes[key] = T.union(expressionTypes[key] ?? T.never, type);
       return type;
     };
     const narrowPrefixes = (
@@ -668,15 +670,34 @@ export const check = <E = never, R = never>(
         target.values.set(name, value);
       }
     };
-    const body = (nodes: readonly Node[], env: Binding.Flow<T.Type>): void => {
-      for (const n of nodes)
+    const body = (
+      nodes: readonly Node[],
+      env: Binding.Flow<T.Type>,
+    ): Binding.Completion<T.Type> => {
+      const breaks: Binding.Flow<T.Type>[] = [];
+      const continues: Binding.Flow<T.Type>[] = [];
+      const absorb = (result: Binding.Completion<T.Type>) => {
+        breaks.push(...result.breaks);
+        continues.push(...result.continues);
+      };
+      for (const n of nodes) {
+        if (++flowWork > 100_000) {
+          unknown("Check traversal limit exceeded", n.span);
+          return { normal: env, breaks, continues };
+        }
+        if (n._tag !== "CustomTag" && !Binding.tagMetadata(n, tags)) {
+          unknown("Opaque custom tag", n.span);
+          continue;
+        }
         switch (n._tag) {
           case "Text":
             break;
           case "Break":
+            breaks.push(Binding.fork(env));
+            return { normal: undefined, breaks, continues };
           case "Continue":
-            unknown("Loop control flow requires a fixed-point summary", n.span);
-            break;
+            continues.push(Binding.fork(env));
+            return { normal: undefined, breaks, continues };
           case "Output":
             infer(n.expression, env);
             break;
@@ -696,23 +717,35 @@ export const check = <E = never, R = never>(
             invalidate(env, n.name);
             break;
           }
-          case "Capture":
-            body(n.body, env);
-            env.values.set(n.name, T.string);
-            invalidate(env, n.name);
+          case "Capture": {
+            const result = body(n.body, env);
+            for (const next of [
+              ...(result.normal ? [result.normal] : []),
+              ...result.breaks,
+              ...result.continues,
+            ]) {
+              next.values.set(n.name, T.string);
+              invalidate(next, n.name);
+            }
+            absorb(result);
+            if (!result.normal) return { normal: undefined, breaks, continues };
             break;
+          }
           case "If": {
             const elseEnv = Binding.fork(env);
             const branches = n.branches.map((b) => {
               infer(b.condition, elseEnv, true);
               const next = Binding.fork(elseEnv);
               narrow(b.condition, next, true);
-              body(b.body, next);
+              const res = body(b.body, next);
               narrow(b.condition, elseEnv, false);
-              return next;
+              return res;
             });
-            body(n.otherwise, elseEnv);
-            joinFlow(env, [...branches, elseEnv], n.span);
+            branches.push(body(n.otherwise, elseEnv));
+            for (const result of branches) absorb(result);
+            const normal = branches.flatMap((result) => (result.normal ? [result.normal] : []));
+            if (!normal.length) return { normal: undefined, breaks, continues };
+            joinFlow(env, normal, n.span);
             break;
           }
           case "Case": {
@@ -731,12 +764,14 @@ export const check = <E = never, R = never>(
                   next.locals.set(`@${path(n.expression)}`, matched);
                 }
               }
-              body(b.body, next);
-              return next;
+              return body(b.body, next);
             });
             const otherwise = Binding.fork(env);
-            body(n.otherwise, otherwise);
-            joinFlow(env, [...branches, otherwise], n.span);
+            branches.push(body(n.otherwise, otherwise));
+            for (const result of branches) absorb(result);
+            const normal = branches.flatMap((result) => (result.normal ? [result.normal] : []));
+            if (!normal.length) return { normal: undefined, breaks, continues };
+            joinFlow(env, normal, n.span);
             break;
           }
           case "For":
@@ -751,64 +786,113 @@ export const check = <E = never, R = never>(
                 if (t._tag === "Tuple") return T.union(...t.items);
                 if (t._tag === "Record")
                   return T.tuple(T.string, T.union(...Object.values(t.fields), t.index ?? T.never));
-                if (t._tag === "Never") return T.never;
-                return unknown("Unknown loop element type", n.collection.span);
+                if (t._tag === "Nil" || t._tag === "Missing" || t._tag === "Never") return T.never;
+                if (t._tag === "Unknown")
+                  return unknown("Unknown loop element type", n.collection.span);
+                return t;
               }),
               n.collection.span,
             );
             const loopVar = n._tag === "TableRow" ? "tablerowloop" : "forloop";
             const loopMeta = n._tag === "TableRow" ? tablerowloopType : checkForloopType;
-            const loopState = Binding.fork(env);
-            let lastIter = Binding.fork(loopState);
-            let converged = false;
-            for (let iteration = 0; iteration < MAX_LOOP_ITERATIONS; iteration++) {
-              const diagLen = diagnostics.length;
-              const reasonSnapshot = new Set(reasons);
-              const iter = Binding.fork(loopState);
-              invalidate(iter, n.name);
-              invalidate(iter, loopVar);
-              iter.locals.set(n.name, item);
-              iter.locals.set(loopVar, loopMeta);
-              body(n.body, iter);
-              lastIter = iter;
-              let changed = false;
-              const nextValues = new Map(loopState.values);
-              for (const [name, assigned] of iter.values) {
-                const prev = loopState.values.get(name) ?? contractRoot(name);
-                const widened = iteration >= 1 ? T.widen(assigned) : assigned;
-                const merged = boundedUnion([prev, widened], n.span);
-                if (!T.equals(merged, loopState.values.get(name))) {
-                  changed = true;
-                  nextValues.set(name, merged);
+            const shape = Binding.loopShape(n);
+            const loopExits: Binding.Flow<T.Type>[] = [];
+            if (shape.body) {
+              if (!shape.repeat) {
+                const iter = Binding.fork(env);
+                Binding.shadow(iter, n.name, item);
+                Binding.shadow(iter, loopVar, loopMeta);
+                const single = body(n.body, iter);
+                if (n._tag === "TableRow" && (single.breaks.length || single.continues.length))
+                  unknown(
+                    "Table-row control propagation requires a runtime-specific summary",
+                    n.span,
+                  );
+                if (single.normal) loopExits.push(single.normal);
+                loopExits.push(...single.breaks, ...single.continues);
+              } else {
+                const loopState = Binding.fork(env);
+                let lastResult: Binding.Completion<T.Type> = Binding.completion(loopState);
+                let converged = false;
+                for (let iteration = 0; iteration < MAX_LOOP_ITERATIONS; iteration++) {
+                  const diagLen = diagnostics.length;
+                  const reasonSnapshot = new Set(reasons);
+                  const iter = Binding.fork(loopState);
+                  Binding.shadow(iter, n.name, item);
+                  Binding.shadow(iter, loopVar, loopMeta);
+                  const res = body(n.body, iter);
+                  lastResult = res;
+                  const backEdges = Binding.successors(res);
+                  let changed = false;
+                  const nextValues = new Map(loopState.values);
+                  const names = new Set(backEdges.flatMap((b) => [...b.values.keys()]));
+                  for (const name of names) {
+                    const prev = loopState.values.get(name) ?? contractRoot(name);
+                    const incoming = boundedUnion(
+                      backEdges.map((b) => b.values.get(name) ?? contractRoot(name)),
+                      n.span,
+                    );
+                    const widened = iteration >= 1 ? T.widen(incoming) : incoming;
+                    const merged = boundedUnion([prev, widened], n.span);
+                    if (!T.equals(merged, loopState.values.get(name))) {
+                      changed = true;
+                      nextValues.set(name, merged);
+                    }
+                  }
+                  if (!changed) {
+                    converged = true;
+                    break;
+                  }
+                  if (iteration < MAX_LOOP_ITERATIONS - 1) {
+                    diagnostics.length = diagLen;
+                    reasons.clear();
+                    for (const r of reasonSnapshot) reasons.add(r);
+                    loopState.values.clear();
+                    for (const [name, t] of nextValues) loopState.values.set(name, t);
+                  }
                 }
-              }
-              if (!changed) {
-                converged = true;
-                break;
-              }
-              if (iteration < MAX_LOOP_ITERATIONS - 1) {
-                diagnostics.length = diagLen;
-                reasons.clear();
-                for (const r of reasonSnapshot) reasons.add(r);
-                loopState.values.clear();
-                for (const [name, t] of nextValues) loopState.values.set(name, t);
+                if (
+                  n._tag === "TableRow" &&
+                  (lastResult.breaks.length || lastResult.continues.length)
+                )
+                  unknown(
+                    "Table-row control propagation requires a runtime-specific summary",
+                    n.span,
+                  );
+                const exits = [
+                  ...(lastResult.normal ? [lastResult.normal] : []),
+                  ...lastResult.breaks,
+                  ...lastResult.continues,
+                ];
+                if (!converged) {
+                  for (const exit of exits) {
+                    for (const [name, assigned] of exit.values) {
+                      if (!T.equals(assigned, loopState.values.get(name)))
+                        exit.values.set(name, T.unknown);
+                    }
+                  }
+                  unknown("Loop-carried assignment did not converge within bound", n.span);
+                }
+                loopExits.push(...exits);
               }
             }
-            if (!converged) {
-              for (const [name, assigned] of lastIter.values) {
-                if (!T.equals(assigned, loopState.values.get(name)))
-                  lastIter.values.set(name, T.unknown);
-              }
-              unknown("Loop-carried assignment did not converge within bound", n.span);
-            }
-            const otherwise = Binding.fork(env);
-            if (n._tag === "For") body(n.otherwise, otherwise);
-            joinFlow(env, [lastIter, otherwise], n.span);
+            const otherwise =
+              n._tag === "For"
+                ? shape.empty
+                  ? body(n.otherwise, Binding.fork(env))
+                  : Binding.completion<T.Type>(undefined)
+                : shape.empty
+                  ? Binding.completion(Binding.fork(env))
+                  : Binding.completion<T.Type>(undefined);
+            absorb(otherwise);
+            const allExits = [...loopExits, ...(otherwise.normal ? [otherwise.normal] : [])];
+            if (!allExits.length) return { normal: undefined, breaks, continues };
+            joinFlow(env, allExits, n.span);
             break;
           }
           case "Block": {
             const next = Binding.fork(env);
-            next.locals.set("block", T.record({ super: T.string }));
+            Binding.shadow(next, "block", T.record({ super: T.string }));
             body(n.body, next);
             unknown("Block inheritance requires project checking", n.span);
             break;
@@ -850,9 +934,10 @@ export const check = <E = never, R = never>(
                   invalidate(bodyEnv, k);
                 }
               }
-              body(n.body, bodyEnv);
-              if (useLocal) {
-                for (const [k, v] of bodyEnv.values) {
+              const res = body(n.body, bodyEnv);
+              absorb(res);
+              if (useLocal && res.normal) {
+                for (const [k, v] of res.normal.values) {
                   if (!T.equals(v, env.values.get(k))) invalidate(env, k);
                   env.values.set(k, v);
                 }
@@ -896,7 +981,11 @@ export const check = <E = never, R = never>(
             }
             break;
           }
+          default:
+            unknown("Opaque custom tag", (n as Node).span);
         }
+      }
+      return { normal: env, breaks, continues };
     };
     body(document.body, Binding.make());
     const sorted = [...new Map(diagnostics.map((d) => [diagnosticKey(d), d])).values()].sort(

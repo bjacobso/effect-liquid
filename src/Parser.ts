@@ -357,7 +357,30 @@ class Templates {
           e.take(",");
           const name = e.name();
           if ((name === "with" || name === "for") && !e.peek(":")) {
-            const value = e.atom();
+            let value: Expression;
+            try {
+              value = e.atom();
+              if (
+                tag === "include" &&
+                name === "for" &&
+                ((value._tag === "Lookup" &&
+                  (value.root === "contains" ||
+                    value.segments.some(
+                      (segment) =>
+                        segment._tag === "Literal" &&
+                        typeof segment.value === "number" &&
+                        t.text[segment.span.start - t.offset - 1] === ".",
+                    ))) ||
+                  (value._tag === "SelfLookup" &&
+                    value.segments[0]?._tag === "Literal" &&
+                    typeof value.segments[0].value !== "string"))
+              )
+                e.fail("Invalid include collection");
+            } catch (error) {
+              if (tag === "include" && name === "for" && error instanceof ParseError)
+                e.fail("Expected ':'");
+              throw error;
+            }
             const alias = e.take("as") ? e.name() : undefined;
             const binding = { value, ...(alias ? { alias } : {}) };
             if (name === "with") {
@@ -456,6 +479,7 @@ export const parse = (
     const body = result.value;
     return {
       _tag: "Document" as const,
+      ...(options.parseLimit === undefined ? {} : { parseLimit: options.parseLimit }),
       source,
       body,
       ...(options.groupedExpressions ? { groupedExpressions: true } : {}),

@@ -14,7 +14,9 @@ node scripts/benchmark.mjs --check
 node scripts/fuzz.mjs
 ```
 
-Uses Node.js 22+, pnpm 10.20.0, TypeScript 5.9.3, and Effect 3.22.2. CI targets Node 22 and 24. The core bundles for browsers without Node builtins; platform filesystem and Node stream adapters live in `effect-liquid/node`. All exports are ESM with TypeScript declarations. `node scripts/benchmark.mjs --check` enforces measured local regression budgets, and `scripts/fuzz.mjs` runs bounded differential fuzzing against the pinned oracle.
+Uses Node.js 22.12+, pnpm 10.20.0, TypeScript 5.9.3, and Effect 3.22.2. CI runs tests on Node 22 and 24, plus separate typecheck, oxlint, and oxfmt checks. The core bundles for browsers without Node builtins; platform filesystem and Node stream adapters live in `effect-liquid/node`. All exports are ESM with TypeScript declarations.
+
+`pnpm check` runs typechecking, tests, linting, and the formatting check locally. Use `pnpm lint:fix` to apply lint fixes and `pnpm format` to format source, tests, scripts, and configuration. `pnpm benchmark` / `node scripts/benchmark.mjs --check` enforces measured local regression budgets, and `scripts/fuzz.mjs` runs bounded differential fuzzing against the pinned oracle.
 
 ## Parse and render
 
@@ -41,7 +43,7 @@ Repeated `else` and `elsif` after `else` are syntax errors for `if`. LiquidJS ac
 
 Pass `{ groupedExpressions: true }` to `Liquid.parse` to enable parenthesized conditions and filter pipelines, such as `{% if (name | upcase) == "BAR" %}` and `{% for i in (1..(items | size)) %}`. Grouping is disabled by default; ordinary ranges remain supported. Ungrouped filter pipelines inside `if`, `elsif`, and `unless` conditions (such as `{% if items | contains: "Option 1" %}` or `{% if name | downcase == "ada" %}`) are supported by default and participate in analysis and typechecking. The document records the enabled syntax so rendering, loaded partials, embedded filter predicates, project analysis, and typechecking use the same rules. Ungrouped `and`/`or` conditions retain Liquid's right-associative evaluation.
 
-Parsing also accepts `trimTagLeft`, `trimTagRight`, `trimOutputLeft`, and `trimOutputRight` (all default false), plus `greedy` (default true). With `greedy: false`, left trimming removes spaces, tabs, and carriage returns; right trimming additionally removes at most one following newline. Explicit hyphen markers still request trimming. Documents snapshot these whitespace settings and pass them to loaded partials. Global tag trimming affects the outside of raw blocks while preserving raw body whitespace. Custom tag and output delimiters are available through parse options and propagate to loaded partials.
+Parsing also accepts `trimTagLeft`, `trimTagRight`, `trimOutputLeft`, and `trimOutputRight` (all default false), plus `greedy` (default true). With `greedy: false`, left trimming removes spaces, tabs, and carriage returns; right trimming additionally removes at most one following newline. Explicit hyphen markers still request trimming. Documents snapshot these whitespace settings and pass them to loaded partials. Global tag trimming and raw/endraw hyphens affect the outside of raw blocks while preserving literal body whitespace. Trimmed endraw delimiters and early malformed endraw openers follow Ruby; their LiquidJS dialect gaps remain recorded. Comment bodies receive a bounded lexical scan for malformed delimiters, without interpreting expressions. Custom tag and output delimiters are available through parse options and propagate to loaded partials.
 
 Bare bracket context lookups such as `{{ ["user"].name }}` and `{{ [key] }}` are supported. Static keys participate in analysis and checking; dynamic context-root keys report partial coverage.
 
@@ -74,7 +76,7 @@ String filters include first/last replacement and removal, custom strip characte
 
 `array_to_sentence_string` joins arrays with commas and a final conjunction (default `and`), including an Oxford comma for three or more items. Singleton arrays preserve their element type. This implementation rejects non-array inputs with a typed built-in filter failure, including short strings that the pinned oracle happens to accept. `append` and `prepend` likewise fail when their argument is omitted; explicit nil remains an empty string.
 
-Date filters support UTC and timezone-aware date parsing and formatting, including `date`, `date_to_xmlschema`, `date_to_rfc822`, `date_to_string`, and `date_to_long_string`. `Render.layer(...)` accepts `dateFormat`, `locale`, `preserveTimezones`, and `timezoneOffset`. The `date` filter also accepts a numeric minute offset or an IANA timezone as its second argument; `%s` keeps the original instant.
+Date filters support UTC and timezone-aware date parsing and formatting, including `date`, `date_to_xmlschema`, `date_to_rfc822`, `date_to_string`, and `date_to_long_string`. The `date` filter accepts a numeric minute offset or an IANA timezone as its second argument; `%s` keeps the original instant. `Render.layer` accepts `timezoneOffset` (numeric minutes or an IANA zone), `preserveTimezones`, `locale`, and `dateFormat`. Preservation keeps the offset written in a date string; an explicit filter timezone overrides it. All date aliases share these options. Locale uses Intl for month/weekday names, with `en-US` as the core default. The implementation remains browser-safe without runtime dependencies.
 
 URL filters include `url_encode`, `url_decode`, `cgi_escape`, `uri_escape`, and `slugify` modes (`default`, `raw`, `pretty`, `ascii`, `latin`, `none`). They follow the pinned LiquidJS behavior: URL decoding replaces plus signs after percent-decoding, and Latin slugification uses its specific transliteration set. Malformed percent encodings and invalid UTF-16 become located `FilterFailure<BuiltinFilterError>` values in the Effect error channel, also during streaming.
 
@@ -139,11 +141,11 @@ TypeScript checks paths inserted through `L.path`, expression methods, and the r
 
 Spans use zero-based UTF-16 offsets into the original source. Repeated occurrences remain separate. Reads before assignments and assignments in only one branch remain possible external dependencies. A variable being read does not mean its value must always be present.
 
-Flow analysis implements bounded two-phase fixed-point loop analysis with origin widening, structured `break`/`continue` control transfers, multi-match `case`/`when` joins, explicit built-in tag metadata, and custom-tag analysis hooks (reporting `OpaqueTag` coverage when a custom tag omits analysis metadata). Dynamic targets, shared includes with unresolved flow, and cyclic dependencies report explicit partial coverage.
+Flow analysis implements bounded fixed-point loop analysis with visible provenance widening, structured `break`/`continue` control transfers, known empty/single loop shapes, multi-match `case`/`when` joins, explicit built-in tag metadata, and custom-tag analysis hooks (reporting `OpaqueTag` / `UnknownTransformation` diagnostics when omitted). Dynamic targets, shared includes with unresolved flow, and cyclic dependencies report explicit partial coverage.
 
 ## Partials, caching, and streaming
 
-`render` and `include` accept named arguments, `with value as name`, and `for collection as item` (with `forloop` metadata). `render` isolates child state across items; `include` shares the caller's assignment, counter, and cycle state. `Render.layer({ dynamicPartials: true })` (default) enables variable/quoted partial names, and quoted interpolated filenames (`{{ ... }}` / `{% ... %}`) are evaluated in the caller scope. Layouts support named and anonymous blocks, nested layouts, and `block.super`.
+`render` accepts `with value as name` and `for collection as item`, including named arguments and `forloop` metadata. A render loop reuses its isolated child state across items. `include` supports `with value as name` and `for collection as item`, sharing caller assignments. Omitted aliases use the evaluated template name. Scalar records render once; arrays render per item. Include iterations inherit the caller's `forloop`; they do not create one. `Render.layer({ dynamicPartials: true })` (default) enables variable/quoted partial names, and quoted interpolated filenames (`{{ ... }}` / `{% ... %}`) are evaluated in the caller scope. Layouts support named and anonymous blocks, nested layouts, and `block.super`.
 
 `for … offset:continue` resumes a cursor keyed by loop variable and collection source syntax. Includes share cursors; isolated renders get fresh cursors. The cursor advances by the selected slice length even when the body breaks early, matching LiquidJS. Empty-collection `else` tests the input before offset/limit slicing.
 
@@ -173,6 +175,8 @@ Project analysis loads literal dependencies, maps render/include parameters and 
 Use `makeCache({ maxEntries, maxSummaries })` (exported from `effect-liquid/Liquid` and `effect-liquid/TemplateLoader`) for a bounded parsed-template and project-summary cache keyed by source, parse options, and registry revisions with transitive dependency invalidation.
 
 `Liquid.renderStream` is pull-driven (`Stream.unfold`), preserves output order, enforces global work/output budgets, bounds capture/layout buffers, and cleans up interrupted extensions. An error may follow already-emitted output. Default limits are 1,000,000 evaluation steps, 100,000 loop iterations, 64 partial levels, and 10,000,000 generated UTF-8 bytes; captured content counts when generated and again when output. Parsing defaults to 1,000,000 source code units, 100,000 template tokens, and depth 128 (hard ceiling 256). Normalization bounds input depth, node count, and total string length.
+
+Buffered rendering collects output directly from the shared synchronous AST interpreter. Streams pull bounded batches on demand, preserve order, flush prior output before later effects or failures, bound capture/layout buffers (`maxCaptureBytes`), and clean up interrupted extensions. LiquidJS limit aliases (`parseLimit`, `renderLimit`, `memoryLimit`) retain finite caps alongside `maxSteps`, `maxIterations`, `maxOutputBytes`, `maxDepth`, `maxRenderMs`, and `maxMemory`.
 
 Stream adapters bridge Effect `Stream<string, E, R>` to platform streams while propagating backpressure and cancellation back to Effect fiber interruption:
 

@@ -116,6 +116,7 @@ if (engineName === "liquidjs") {
               "trimOutputLeft",
               "trimOutputRight",
               "greedy",
+              "parseLimit",
               "tagDelimiterLeft",
               "tagDelimiterRight",
               "outputDelimiterLeft",
@@ -137,15 +138,19 @@ if (engineName === "liquidjs") {
         jsTruthy: options.jsTruthy ?? false,
         lenientIf: options.lenientIf ?? false,
         orderedFilterParameters: options.orderedFilterParameters ?? false,
-        ...(options.renderLimit !== undefined ? { maxRenderMs: options.renderLimit } : {}),
-        ...(options.memoryLimit !== undefined ? { maxMemory: options.memoryLimit } : {}),
         ...(options.outputEscape ? { outputEscape: options.outputEscape } : {}),
-        ...(options.dateFormat !== undefined ? { dateFormat: options.dateFormat } : {}),
-        ...(options.locale !== undefined ? { locale: options.locale } : {}),
-        ...(options.preserveTimezones !== undefined
-          ? { preserveTimezones: options.preserveTimezones }
-          : {}),
-        ...(options.timezoneOffset !== undefined ? { timezoneOffset: options.timezoneOffset } : {}),
+        ...Object.fromEntries(
+          [
+            "timezoneOffset",
+            "preserveTimezones",
+            "locale",
+            "dateFormat",
+            "renderLimit",
+            "memoryLimit",
+          ]
+            .filter((key) => options[key] !== undefined)
+            .map((key) => [key, options[key]]),
+        ),
         globals: options.globals ?? {},
         maxOutputBytes: maxBytes,
       }),

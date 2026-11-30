@@ -151,6 +151,7 @@ export type Node =
     }
   | CustomTagNode;
 export interface Document {
+  readonly parseLimit?: number;
   readonly whitespace?: WhitespaceOptions;
   readonly delimiters?: DelimiterOptions;
   readonly groupedExpressions?: boolean;

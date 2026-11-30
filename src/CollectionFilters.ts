@@ -314,11 +314,12 @@ define(
     positionalArguments: ["number", "number"],
     coercion: { input: "none", arguments: ["number", "number"] },
   },
-  (v, a) => {
+  (v, a, _n, context) => {
     if (v === null) return [];
     const value = isArray(v) ? v : stringify(v);
     let start = Math.trunc(numeric(a[0])) || 0;
-    const length = a.length < 2 ? 1 : Math.trunc(numeric(a[1])) || 0;
+    const length =
+      a.length < 2 || context?.missingArguments[1] ? 1 : Math.trunc(numeric(a[1])) || 0;
     if (start < 0) start += value.length;
     return start < 0 || length < 0
       ? isArray(value)

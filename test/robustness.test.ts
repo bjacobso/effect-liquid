@@ -71,7 +71,7 @@ it("invalidates a guard after direct and branch assignment", async () => {
     expect(result.passed).toBe(false);
   }
 });
-it("catches incompatible loop-carried assignments via bounded fixed-point checking", async () => {
+it("rejects unsafe loop-carried assignments with complete coverage", async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       return yield* Liquid.check(
@@ -82,6 +82,7 @@ it("catches incompatible loop-carried assignments via bounded fixed-point checki
       );
     }),
   );
+  expect(result.coverage).toBe("complete");
   expect(result.passed).toBe(false);
   expect(result.diagnostics.some((d) => d.code === "FilterInput")).toBe(true);
 });

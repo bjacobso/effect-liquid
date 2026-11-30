@@ -103,21 +103,17 @@ describe("tablerow attribute coercion and control flow", () => {
     expect(await run(forLimitSource)).toBe(await oracle(forLimitSource));
   });
 
-  it("coerces float, string, zero, negative, and invalid cols safely without NaN or fractional columns", async () => {
-    expect(await run("{% tablerow i in (1..4) cols:2.9 %}{{ i }}{% endtablerow %}")).toBe(
-      '<tr class="row1"><td class="col1">1</td><td class="col2">2</td></tr><tr class="row2"><td class="col1">3</td><td class="col2">4</td></tr>',
-    );
+  it("matches LiquidJS cols coercion across numeric strings and nonnumeric values", async () => {
     expect(await run('{% tablerow i in (1..4) cols:"2" %}{{ i }}{% endtablerow %}')).toBe(
       '<tr class="row1"><td class="col1">1</td><td class="col2">2</td></tr><tr class="row2"><td class="col1">3</td><td class="col2">4</td></tr>',
     );
-    expect(await run("{% tablerow i in (1..3) cols:-2 %}{{ i }}{% endtablerow %}")).toBe(
-      '<tr class="row1"><td class="col1">1</td><td class="col2">2</td><td class="col3">3</td></tr>',
-    );
-    expect(
-      await run("{% tablerow i in (1..3) cols:bad %}{{ i }}{% endtablerow %}", { bad: "nope" }),
-    ).toBe(
-      '<tr class="row1"><td class="col1">1</td><td class="col2">2</td><td class="col3">3</td></tr>',
-    );
+    for (const [source, ctx] of [
+      ["{% tablerow i in (1..4) cols:2.9 %}{{ i }}{% endtablerow %}", {}],
+      ["{% tablerow i in (1..3) cols:-2 %}{{ i }}{% endtablerow %}", {}],
+      ["{% tablerow i in (1..3) cols:bad %}{{ i }}{% endtablerow %}", { bad: "nope" }],
+    ] as const) {
+      expect(await run(source, ctx)).toBe(await oracle(source, ctx));
+    }
   });
 
   it("reports complete tablerowloop metadata across multi-row and partial-final-row tables", async () => {
