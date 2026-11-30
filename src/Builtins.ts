@@ -1,13 +1,13 @@
-import { Effect } from "effect";
+import { Effect, Random } from "effect";
 import { filters as base64Filters } from "./Base64Filters.js";
 import { filters as cryptoFilters } from "./CryptoFilters.js";
 import { filters as dateFilters } from "./DateFilters.js";
 import type { BuiltinFilterError } from "./Diagnostic.js";
 import type { Filter, FilterCallContext, Registry, Signature } from "./Filter.js";
-import { propertyKeys } from "./PropertyPath.js";
+import { evaluatePropertyPath, parsePropertyPath } from "./PropertyPath.js";
 import { filters as stringFilters } from "./StringFilters.js";
 import { filters as urlFilters } from "./UrlFilters.js";
-import { empty, isArray, lookup, stringify, truthy, type Value } from "./Value.js";
+import { empty, isArray, stringify, truthy, type Value } from "./Value.js";
 
 const number = (v: Value | undefined) => numeric(v) || 0;
 const entries: [string, Filter<BuiltinFilterError>][] = [
@@ -187,12 +187,9 @@ function array(value: Value | undefined): readonly Value[] {
 function hostString(value: Value): string {
   return isArray(value) ? value.map(hostString).join(",") : stringify(value);
 }
-function propertyReader(
-  path: Value | undefined,
-  brackets = false,
-): (value: Value) => Value | undefined {
-  const keys = brackets ? propertyKeys(stringify(path)) : stringify(path).split(".");
-  return (value) => keys?.reduce<Value | undefined>((item, key) => lookup(item, key), value);
+function propertyReader(path: Value | undefined): (value: Value) => Value | undefined {
+  const parsed = parsePropertyPath(stringify(path));
+  return (value) => evaluatePropertyPath(value, parsed);
 }
 function split(value: Value, separator: Value | undefined): readonly Value[] {
   const text = stringify(value);
@@ -207,7 +204,8 @@ const numeric = (value: Value | undefined): number => {
   return Number(isArray(value) ? hostString(value) : value);
 };
 function same(left: Value | undefined, right: Value | undefined): boolean {
-  if (left == null && right == null) return true;
+  if (right === undefined) return left === undefined;
+  if (left == null && right === null) return true;
   if (isArray(left) && isArray(right))
     return left.length === right.length && left.every((value, i) => same(value, right[i]));
   return left === right;
@@ -284,9 +282,66 @@ define(
 );
 define(
   "uniq",
-  { input: "any", output: "array", minArgs: 0, maxArgs: 0, coercion: { input: "array" } },
-  (v) => [...new Set(array(v))],
+  {
+    input: "any",
+    output: "array",
+    minArgs: 0,
+    maxArgs: 1,
+    argument: "string",
+    positionalArguments: ["string"],
+    coercion: { input: "array", arguments: ["string"] },
+  },
+  (v, a, _named, context) => {
+    const items = array(v);
+    if (a.length === 0 || a[0] == null || context?.missingArguments[0]) return [...new Set(items)];
+    const read = propertyReader(a[0]);
+    const seen = new Set<Value | undefined>();
+    const result: Value[] = [];
+    for (const item of items) {
+      const key = read(item);
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(item);
+      }
+    }
+    return result;
+  },
 );
+entries.push([
+  "sample",
+  {
+    signature: {
+      input: "any",
+      output: "unknown",
+      minArgs: 0,
+      maxArgs: 1,
+      argument: "number",
+      positionalArguments: ["number"],
+      coercion: { input: "none", arguments: ["number"] },
+    },
+    run: (v, a, _named, context) =>
+      Effect.gen(function* () {
+        const single = a.length === 0 || context?.missingArguments[0];
+        if (v === null) return single ? null : [];
+        const pool: Value[] = isArray(v) ? [...v] : [...stringify(v)];
+        if (single) {
+          if (pool.length === 0) return null;
+          const index = yield* Random.nextIntBetween(0, pool.length);
+          return pool[index] ?? null;
+        }
+        const requested = Math.trunc(numeric(a[0]));
+        if (Number.isNaN(requested) || requested <= 0 || pool.length === 0) return [];
+        const count = Math.min(requested, pool.length);
+        for (let i = 0; i < count; i++) {
+          const j = yield* Random.nextIntBetween(i, pool.length);
+          const temp = pool[i]!;
+          pool[i] = pool[j]!;
+          pool[j] = temp;
+        }
+        return pool.slice(0, count);
+      }),
+  },
+]);
 define(
   "push",
   {
@@ -359,7 +414,7 @@ for (const name of ["where", "reject", "find", "find_index", "has"] as const)
     },
     (v, a, _named, context) => {
       const values = array(v);
-      const read = propertyReader(a[0], true);
+      const read = propertyReader(a[0]);
       const matches = (item: Value) => {
         const value = read(item);
         if (context?.specialArguments[1] === "empty") return empty(value);
@@ -399,7 +454,7 @@ define(
     coercion: { input: "array", arguments: ["string"] },
   },
   (v, a) => {
-    const read = propertyReader(a[0], true);
+    const read = propertyReader(a[0]);
     const groups = new Map<Value | undefined, Value[]>();
     const values: readonly Value[] = isArray(v)
       ? v

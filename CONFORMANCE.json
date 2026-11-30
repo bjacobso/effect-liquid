@@ -2010,7 +2010,10 @@
       ]
     },
     "sample": {
-      "status": "deferred"
+      "status": "partial",
+      "tests": [
+        "test/collection-dynamic-sample.test.ts"
+      ]
     },
     "date": {
       "status": "partial",
