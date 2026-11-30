@@ -32,8 +32,8 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/Liquid.d.ts",
-      "import": "./dist/Liquid.js"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./Analyze": {
       "types": "./dist/Analyze.d.ts",

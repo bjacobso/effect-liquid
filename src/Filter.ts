@@ -1,5 +1,6 @@
-import type { Effect } from "effect";
+import { type Effect, Function as Fn, Pipeable } from "effect";
 import type { Value } from "./Value.js";
+
 export type ValueKind = "string" | "number" | "boolean" | "any";
 export type CoercionKind = "none" | "string" | "number" | "array" | "boolean";
 export interface FilterCoercion {
@@ -43,13 +44,58 @@ export type Filter<E = never, R = never> = NativeFilter<E, R> | ExpressionFilter
 export interface Registry<E = never, R = never> {
   readonly filters: ReadonlyMap<string, Filter<E, R>>;
 }
-export const empty: Registry = { filters: new Map() };
-export function add<E, R, E2, R2>(
-  registry: Registry<E, R>,
-  name: string,
-  filter: Filter<E2, R2>,
-): Registry<E | E2, R | R2> {
-  const filters = new Map<string, Filter<E | E2, R | R2>>(registry.filters);
-  filters.set(name, filter);
-  return { filters };
-}
+export interface PipeableRegistry<E = never, R = never> extends Registry<E, R>, Pipeable.Pipeable {}
+
+const RegistryProto = {
+  pipe() {
+    // biome-ignore lint/complexity/noArguments: Pipeable.pipeArguments requires IArguments
+    return Pipeable.pipeArguments(this, arguments);
+  },
+};
+
+const makeRegistry = <E, R>(filters: ReadonlyMap<string, Filter<E, R>>): PipeableRegistry<E, R> =>
+  Object.assign(Object.create(RegistryProto), { filters });
+
+export const empty: PipeableRegistry = makeRegistry(new Map());
+
+export const add: {
+  <E2, R2>(
+    name: string,
+    filter: Filter<E2, R2>,
+  ): <E, R>(registry: Registry<E, R>) => PipeableRegistry<E | E2, R | R2>;
+  <E, R, E2, R2>(
+    registry: Registry<E, R>,
+    name: string,
+    filter: Filter<E2, R2>,
+  ): PipeableRegistry<E | E2, R | R2>;
+} = Fn.dual(
+  3,
+  <E, R, E2, R2>(
+    registry: Registry<E, R>,
+    name: string,
+    filter: Filter<E2, R2>,
+  ): PipeableRegistry<E | E2, R | R2> => {
+    const filters = new Map<string, Filter<E | E2, R | R2>>(registry.filters);
+    filters.set(name, filter);
+    return makeRegistry(filters);
+  },
+);
+
+export const merge: {
+  <E2, R2>(
+    that: Registry<E2, R2>,
+  ): <E, R>(self: Registry<E, R>) => PipeableRegistry<E | E2, R | R2>;
+  <E, R, E2, R2>(self: Registry<E, R>, that: Registry<E2, R2>): PipeableRegistry<E | E2, R | R2>;
+} = Fn.dual(
+  2,
+  <E, R, E2, R2>(
+    self: Registry<E, R>,
+    that: Registry<E2, R2>,
+  ): PipeableRegistry<E | E2, R | R2> => {
+    const filters = new Map<string, Filter<E | E2, R | R2>>(self.filters);
+    for (const [name, filter] of that.filters) {
+      filters.set(name, filter);
+    }
+    return makeRegistry(filters);
+  },
+);
