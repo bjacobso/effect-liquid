@@ -39,7 +39,7 @@ Implemented tags: `layout`/`block`, `assign`, `capture`, `if`/`elsif`/`else`, `u
 
 Repeated `else` and `elsif` after `else` are syntax errors for `if`. LiquidJS accepts the same syntax in `unless` and ignores later sections; this parser follows that behavior.
 
-Pass `{ groupedExpressions: true }` to `Liquid.parse` to enable parenthesized conditions and filter pipelines, such as `{% if (name | upcase) == "BAR" %}` and `{% for i in (1..(items | size)) %}`. Grouping is disabled by default; ordinary ranges remain supported. The document records the enabled syntax so rendering, loaded partials, embedded filter predicates, project analysis, and typechecking use the same rules. Ungrouped `and`/`or` conditions retain Liquid's right-associative evaluation.
+Pass `{ groupedExpressions: true }` to `Liquid.parse` to enable parenthesized conditions and filter pipelines, such as `{% if (name | upcase) == "BAR" %}` and `{% for i in (1..(items | size)) %}`. Grouping is disabled by default; ordinary ranges remain supported. Ungrouped filter pipelines inside `if`, `elsif`, and `unless` conditions (such as `{% if items | contains: "Option 1" %}` or `{% if name | downcase == "ada" %}`) are supported by default and participate in analysis and typechecking. The document records the enabled syntax so rendering, loaded partials, embedded filter predicates, project analysis, and typechecking use the same rules. Ungrouped `and`/`or` conditions retain Liquid's right-associative evaluation.
 
 Parsing also accepts `trimTagLeft`, `trimTagRight`, `trimOutputLeft`, and `trimOutputRight` (all default false), plus `greedy` (default true). With `greedy: false`, left trimming removes spaces, tabs, and carriage returns; right trimming additionally removes at most one following newline. Explicit hyphen markers still request trimming. Documents snapshot these whitespace settings and pass them to loaded partials. Global tag trimming affects the outside of raw blocks while preserving raw body whitespace. Custom tag and output delimiters are available through parse options and propagate to loaded partials.
 
@@ -49,7 +49,7 @@ Direct literal receivers also support property access, such as `{{ nil.foo }}`, 
 
 Strings and arrays expose `.length` and `.size`; string lengths count UTF-16 code units. Records expose their own `size` field when present, otherwise `.size` counts their own enumerable keys. Numeric negative array indices count from the end, while negative string offsets and string keys such as `"-1"` or `"01"` do not resolve. The checker understands these virtual properties and numeric negative tuple indices. The `size` filter retains its separate pinned behavior: records yield zero.
 
-Defaults use Liquid truthiness, permissive missing variables, strict unknown filters, and unescaped output. `Render.layer({ lenientIf: true })` permits missing variables in condition expressions and before `default` in strict mode. `outputEscape` accepts `escape` or `json`; the `raw` filter opts out per output. Use `escape` when HTML escaping is appropriate. Plain records and arrays are accepted; accessors, class instances, cyclic data, and non-finite numbers are rejected. Context data is copied into request-local state.
+Defaults use Liquid truthiness, permissive missing variables, strict unknown filters, and unescaped output. `Render.layer({ jsTruthy: true })` switches condition evaluation (including embedded expression filters) to JavaScript truthiness (`""` and `0` are falsy, while `[]` and `{}` remain truthy). `Render.layer({ lenientIf: true })` permits missing variables in condition expressions and before `default` in strict mode. `outputEscape` accepts `escape` or `json`; the `raw` filter opts out per output. Use `escape` when HTML escaping is appropriate. Plain records, arrays, and `Date` instances are accepted (with own `undefined` properties distinguished from `null` under `strictVariables: true`); accessors, other class instances, cyclic data, and non-finite numbers are rejected. Context data is copied into request-local state.
 
 `increment`, `decrement`, and `cycle` use request-local input state independently of `assign` and `capture`; numeric input values seed counters. `include` shares counter/cycle state, while `render` gets isolated state. Rendering never mutates the caller's context.
 
@@ -236,7 +236,7 @@ const filters = Filter.add(Builtins.registry, "greet", {
 // Liquid.render(document, context, filters)
 ```
 
-Composing filter registries preserves extension error (`E`) and service (`R`) types without global type erasure. Expected errors become located `FilterFailure<E>` values; defects and interruption remain distinct. The same filter runs in buffered and streaming renders.
+Composing filter registries preserves extension error (`E`) and service (`R`) types without global type erasure. Custom filter callbacks receive a `FilterCallContext` with read-only scope access via `ctx.get(name)` (and a frozen `ctx.scope` snapshot) for reading ambient context values such as locale or currency without mutating render state. Expected errors become located `FilterFailure<E>` values; defects and interruption remain distinct. The same filter runs in buffered and streaming renders.
 
 Custom inline and block tags follow the same typed registry pattern via `effect-liquid/Tag` (also exported as `Liquid.Tag`):
 

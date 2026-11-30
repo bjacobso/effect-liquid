@@ -1,8 +1,11 @@
-import { Effect } from "effect";
+import { Cause, Effect, Exit, Layer, Option } from "effect";
 import { describe, expect, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
+import { RenderError } from "../src/Diagnostic.js";
 import * as Filter from "../src/Filter.js";
 import * as Liquid from "../src/Liquid.js";
+import * as Render from "../src/Render.js";
+import * as Loader from "../src/TemplateLoader.js";
 import * as Type from "../src/Type.js";
 import { isArray, stringify } from "../src/Value.js";
 
@@ -229,5 +232,88 @@ describe("filter pipelines inside conditions", () => {
     );
     expect(badComparisonCheck.passed).toBe(false);
     expect(badComparisonCheck.diagnostics.some((d) => d.code === "InvalidComparison")).toBe(true);
+  });
+
+  it("integrates jsTruthy, lenientIf, preserveTimezones, Date host values, undefined vs null, FilterCallContext.get, and condition filters", async () => {
+    const onboardedFilters = customFilters.pipe(
+      Filter.add("format_money", {
+        run: (input, _args, _named, ctx) => {
+          const locale = ctx?.get?.("localeWithRegion") ?? "en-US";
+          return Effect.succeed(`${String(locale)}:$${String(input)}`);
+        },
+        signature: { input: "any", output: "string", minArgs: 0, maxArgs: 0 },
+      }),
+    );
+
+    const onboardedLayer = Layer.merge(
+      Render.layer({
+        jsTruthy: true,
+        strictVariables: true,
+        lenientIf: true,
+        preserveTimezones: true,
+      }),
+      Loader.memory(),
+    );
+
+    const template = [
+      '{%- if form.multi_select | contains: "Option 1" -%}',
+      'Start {{ employee.startDate | date: "%Y-%m-%d %H:%M %z" }}',
+      " | {% if employee.note %}note{% else %}no-note{% endif %}",
+      " | {% if payment.amount %}paid{% else %}unpaid{% endif %}",
+      " | {{ payment.amount | default: 0 | format_money }}",
+      "{%- endif -%}",
+    ].join("");
+
+    const doc = await Effect.runPromise(Liquid.parse(template));
+    const baseContext = {
+      localeWithRegion: "en-CA",
+      form: { multi_select: ["Option 1", "Option 2"] },
+      employee: {
+        startDate: new Date("2025-06-01T14:00:00.000Z"),
+        note: "",
+      },
+    };
+
+    // With { amount: null }: jsTruthy treats "" and null as falsy, lenientIf + strictVariables allows null,
+    // Date formats with preserveTimezones, and format_money reads localeWithRegion via ctx.get.
+    const withNull = await Effect.runPromise(
+      Liquid.render(doc, { ...baseContext, payment: { amount: null } }, onboardedFilters).pipe(
+        Effect.provide(onboardedLayer),
+      ),
+    );
+    expect(withNull).toBe("Start 2025-06-01 14:00 +0000 | no-note | unpaid | en-CA:$0");
+
+    // With { amount: undefined }: lenientIf allows undefined in `if` and before `default`, producing the same fallback.
+    const withUndefined = await Effect.runPromise(
+      Liquid.render(doc, { ...baseContext, payment: { amount: undefined } }, onboardedFilters).pipe(
+        Effect.provide(onboardedLayer),
+      ),
+    );
+    expect(withUndefined).toBe("Start 2025-06-01 14:00 +0000 | no-note | unpaid | en-CA:$0");
+
+    // In bare output under strictVariables + lenientIf, { amount: null } succeeds while { amount: undefined } fails with MissingVariable.
+    const bareDoc = await Effect.runPromise(Liquid.parse("{{ payment.amount }}"));
+    expect(
+      await Effect.runPromise(
+        Liquid.render(bareDoc, { payment: { amount: null } }, onboardedFilters).pipe(
+          Effect.provide(onboardedLayer),
+        ),
+      ),
+    ).toBe("");
+
+    const undefinedExit = await Effect.runPromiseExit(
+      Liquid.render(bareDoc, { payment: { amount: undefined } }, onboardedFilters).pipe(
+        Effect.provide(onboardedLayer),
+      ),
+    );
+    expect(Exit.isFailure(undefinedExit)).toBe(true);
+    if (Exit.isFailure(undefinedExit)) {
+      const failure = Cause.failureOption(undefinedExit.cause);
+      expect(Option.isSome(failure)).toBe(true);
+      if (Option.isSome(failure)) {
+        expect(failure.value).toBeInstanceOf(RenderError);
+        expect((failure.value as RenderError).code).toBe("MissingVariable");
+      }
+    }
   });
 });
