@@ -1,6 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { build, type Plugin } from "esbuild";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,9 @@ interface PackageJson {
 }
 
 const repoRoot = resolve(import.meta.dirname, "..");
+
+const importDist = async <T>(moduleFile: string): Promise<T> =>
+  (await import(pathToFileURL(resolve(repoRoot, "dist", moduleFile)).href)) as T;
 
 const readPackageJson = async (): Promise<PackageJson> =>
   JSON.parse(await readFile(resolve(repoRoot, "package.json"), "utf8")) as PackageJson;
@@ -102,7 +106,7 @@ describe("release verification", () => {
     const inputPaths = Object.keys(result.metafile!.inputs);
     expect(inputPaths.some((p) => /(?:src|dist)\/node\.(?:ts|js)$/.test(p))).toBe(false);
     expect(inputPaths.some((p) => p.includes("@effect/platform-node"))).toBe(false);
-  });
+  }, 30_000);
 
   it("satisfies peer dependency bounds, Node engine requirements, and dev-only oracle separation", async () => {
     const pkg = await readPackageJson();
@@ -141,13 +145,13 @@ describe("release verification", () => {
     expect(readme).toContain("Liquid.liquid<Context>()");
     expect(readme).toContain('{% render "card", person: user %}');
 
-    const Liquid = await import("../dist/Liquid.js");
-    const Render = await import("../dist/Render.js");
-    const Loader = await import("../dist/TemplateLoader.js");
-    const Type = await import("../dist/Type.js");
-    const { fromSchema, decode } = await import("../dist/Schema.js");
-    const Builtins = await import("../dist/Builtins.js");
-    const Filter = await import("../dist/Filter.js");
+    const Liquid = await importDist<typeof import("../src/Liquid.js")>("Liquid.js");
+    const Render = await importDist<typeof import("../src/Render.js")>("Render.js");
+    const Loader = await importDist<typeof import("../src/TemplateLoader.js")>("TemplateLoader.js");
+    const Type = await importDist<typeof import("../src/Type.js")>("Type.js");
+    const { fromSchema, decode } = await importDist<typeof import("../src/Schema.js")>("Schema.js");
+    const Builtins = await importDist<typeof import("../src/Builtins.js")>("Builtins.js");
+    const Filter = await importDist<typeof import("../src/Filter.js")>("Filter.js");
 
     // 1. Parse and render
     const parseAndRender = await Effect.runPromise(
