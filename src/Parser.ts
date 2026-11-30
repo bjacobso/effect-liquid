@@ -63,13 +63,24 @@ class Templates {
         continue;
       }
       if (t.kind === "tag" && t.text.trim() === "comment") {
-        while (this.pos < this.tokens.length && this.tag() !== "endcomment") {
-          this.pos++;
+        let commentDepth = 1;
+        while (this.pos < this.tokens.length && commentDepth > 0) {
+          const current = this.tokens[this.pos++]!;
+          const trimmed = current.kind === "tag" ? current.text.trim() : "";
+          const currentTag = trimmed ? trimmed.split(/\s/)[0] : undefined;
+          if (trimmed === "raw") {
+            while (this.pos < this.tokens.length && this.tag() !== "endraw") {
+              this.pos++;
+              yield;
+            }
+            if (this.pos === this.tokens.length)
+              throw new ParseError({ message: "Unclosed raw", span: current.span });
+            this.pos++;
+          } else if (trimmed === "comment") commentDepth++;
+          else if (currentTag === "endcomment") commentDepth--;
           yield;
         }
-        if (this.pos === this.tokens.length)
-          throw new ParseError({ message: "Unclosed comment", span: t.span });
-        this.pos++;
+        if (commentDepth > 0) throw new ParseError({ message: "Unclosed comment", span: t.span });
         continue;
       }
       const e = new Expressions(t, this.maxDepth, this.groupedExpressions);

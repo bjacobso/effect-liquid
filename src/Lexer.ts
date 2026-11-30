@@ -156,14 +156,15 @@ export const lex = (
       i += close.length;
       trimNext = trim || !!(kind === "tag" ? options.trimTagRight : options.trimOutputRight);
       const tag = content.trim();
-      if (kind === "tag" && (tag === "raw" || tag === "comment")) {
+      const isComment = tag === "comment" || /^comment\}/.test(tag);
+      if (kind === "tag" && (tag === "raw" || isComment)) {
         const bodyStart = i;
         const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const openPattern = escapeRegex(tagLeft);
         const closePattern = escapeRegex(tagRight);
-        if (tag === "comment") {
+        if (isComment) {
           const endCommentPattern = new RegExp(
-            `^${openPattern}(-)?\\s*endcomment\\b(?:(?!${openPattern}|-?${closePattern})[\\s\\S])*?(-)?${closePattern}`,
+            `^${openPattern}(-)?\\s*endcomment(?:\\}(?:(?!-?${closePattern})[\\s\\S])*?|\\b(?:(?!${openPattern}|-?${closePattern})[\\s\\S])*?)(-)?${closePattern}`,
           );
           const rawOpenPattern = new RegExp(`^${openPattern}-?\\s*raw\\s*-?${closePattern}`);
           const rawEndPattern = new RegExp(

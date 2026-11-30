@@ -28,6 +28,7 @@ import {
 export interface Config {
   readonly strictVariables: boolean;
   readonly strictFilters: boolean;
+  readonly dynamicPartials: boolean;
   readonly jekyllWhere: boolean;
   readonly lenientIf: boolean;
   readonly orderedFilterParameters: boolean;
@@ -47,6 +48,7 @@ export interface Config {
 export const defaults: Config = {
   strictVariables: false,
   strictFilters: true,
+  dynamicPartials: true,
   jekyllWhere: false,
   lenientIf: false,
   orderedFilterParameters: false,
@@ -421,6 +423,43 @@ function evaluate<E, R>(
     }
   });
 }
+function resolveTemplateName<E, R>(
+  template: Expression,
+  state: State,
+  registry: Registry<E, R>,
+): Effect.Effect<string, Failure<E>, R | TemplateLoader> {
+  return Effect.gen(function* () {
+    if (!state.config.dynamicPartials) {
+      if (template._tag === "Literal") return stringify(template.value);
+      if (template._tag === "Lookup") {
+        let staticName = template.root;
+        for (const segment of template.segments) {
+          if (segment._tag === "Literal" && typeof segment.value === "string")
+            staticName += `.${segment.value}`;
+        }
+        return staticName;
+      }
+    }
+    let name = stringify(yield* evaluate(template, state, registry));
+    const outputLeft = state.delimiters.outputDelimiterLeft ?? "{{";
+    const tagLeft = state.delimiters.tagDelimiterLeft ?? "{%";
+    if (
+      state.config.dynamicPartials &&
+      template._tag === "Literal" &&
+      typeof template.value === "string" &&
+      (name.includes(outputLeft) || name.includes(tagLeft))
+    ) {
+      const nameDocument = yield* parse(name, {
+        ...state.whitespace,
+        ...state.delimiters,
+        groupedExpressions: state.groupedExpressions,
+      });
+      const chunks = yield* Stream.runCollect(nodes(nameDocument.body, state, registry));
+      name = Array.from(chunks).join("");
+    }
+    return name;
+  });
+}
 function nodes<E, R>(
   body: readonly Node[],
   state: State,
@@ -561,13 +600,15 @@ function nodes<E, R>(
                     let values = enumerable(collection);
                     if (node._tag === "For" && !values.length)
                       return nodes(node.otherwise, state, registry);
-                    const offset =
+                    const rawOffset =
                       node._tag === "For" && node.offsetContinue
                         ? (state.continuations.get(node.key) ?? 0)
                         : node.offset
-                          ? Number(yield* ev(node.offset))
+                          ? yield* ev(node.offset)
                           : 0;
-                    const limit = node.limit ? Number(yield* ev(node.limit)) : values.length;
+                    const offset = rawOffset === undefined ? 0 : Number(rawOffset);
+                    const rawLimit = node.limit ? yield* ev(node.limit) : undefined;
+                    const limit = rawLimit === undefined ? values.length : Number(rawLimit);
                     if (
                       node._tag === "For" &&
                       state.config.orderedFilterParameters &&
@@ -588,9 +629,13 @@ function nodes<E, R>(
                         state.continuations.set(node.key, offset + values.length);
                       if (node._tag === "For" && node.reversed) values = [...values].reverse();
                     }
-                    const cols =
+                    const rawCols =
                       node._tag === "TableRow" && node.cols
-                        ? Number(stringify(yield* ev(node.cols))) || values.length
+                        ? Number(stringify(yield* ev(node.cols)))
+                        : Number.NaN;
+                    const cols =
+                      Number.isFinite(rawCols) && rawCols >= 1
+                        ? Math.floor(rawCols)
                         : values.length;
                     if (!values.length) return Stream.empty;
                     let stopped = false;
@@ -682,7 +727,7 @@ function nodes<E, R>(
                           span: node.span,
                         }),
                       );
-                    const name = stringify(yield* ev(node.template));
+                    const name = yield* resolveTemplateName(node.template, state, registry);
                     const previousStore = state.layoutStore;
                     const previousBlocks = state.layoutBlocks;
                     state.layoutStore = true;
@@ -733,23 +778,7 @@ function nodes<E, R>(
                           span: node.span,
                         }),
                       );
-                    let name = stringify(yield* ev(node.template));
-                    const interpolation = state.delimiters.outputDelimiterLeft ?? "{{";
-                    if (
-                      node.template._tag === "Literal" &&
-                      typeof node.template.value === "string" &&
-                      name.includes(interpolation)
-                    ) {
-                      const nameDocument = yield* parse(name, {
-                        ...state.whitespace,
-                        ...state.delimiters,
-                        groupedExpressions: state.groupedExpressions,
-                      });
-                      const chunks = yield* Stream.runCollect(
-                        nodes(nameDocument.body, state, registry),
-                      );
-                      name = Array.from(chunks).join("");
-                    }
+                    const name = yield* resolveTemplateName(node.template, state, registry);
                     const args: Record<string, Value> = Object.create(null);
                     for (const [key, value] of Object.entries(node.args))
                       args[key] = (yield* ev(value)) ?? null;
