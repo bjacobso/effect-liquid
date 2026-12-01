@@ -2,7 +2,15 @@
 
 An independent Liquid template engine in TypeScript, built around Effect. Parse templates into a source-located AST, render them (buffered or pull-driven streaming), extract flow-aware variable dependencies, and check them against declared data contracts or Effect Schemas.
 
-**Status: M0–M7 technical milestones complete; MIT licensed ([LICENSE](./LICENSE)).** The package is publish-ready (`0.1.0`, not yet published to npm). [CONFORMANCE.json](./CONFORMANCE.json) inventories the supported subset and remaining compatibility gaps against LiquidJS 10.29.0. LiquidJS is a development-only comparison engine, never a runtime dependency.
+**Status: M0–M7 technical milestones complete; MIT licensed ([LICENSE](./LICENSE)).** Published on npm as `effect-liquid`. [CONFORMANCE.json](./CONFORMANCE.json) inventories the supported subset and remaining compatibility gaps against LiquidJS 10.29.0. LiquidJS is a development-only comparison engine, never a runtime dependency.
+
+## Install
+
+```sh
+pnpm add effect-liquid effect
+# or
+npm install effect-liquid effect
+```
 
 ## Develop
 
