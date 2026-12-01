@@ -127,6 +127,10 @@
       "import": "./dist/node.js"
     }
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -136,6 +140,9 @@
     "lint": "oxlint --deny-warnings src test scripts",
     "lint:fix": "pnpm lint --fix",
     "check": "pnpm typecheck && pnpm test && pnpm lint && pnpm format:check",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "pnpm build && changeset publish",
     "prepublishOnly": "pnpm check",
     "benchmark": "pnpm build && node scripts/benchmark.mjs",
     "conformance:inventory": "pnpm build && node scripts/conformance.mjs",
@@ -151,6 +158,7 @@
     "@effect/platform-node": "^0.108.2"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@types/node": "22.15.30",
     "effect": "3.22.2",
     "esbuild": "0.25.5",

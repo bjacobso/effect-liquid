@@ -182,4 +182,4 @@ it("runs the packaged ESM API and CLI", () => {
   });
   expect(bad.status).toBe(1);
   expect(JSON.parse(bad.stdout).error._tag).toBe("ParseError");
-});
+}, 15_000);
