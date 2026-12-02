@@ -1,4 +1,4 @@
-import { Context, Effect, Either, Layer } from "effect";
+import { Context, Effect, Layer, Result } from "effect";
 import type { Document } from "./Ast.js";
 import { LoadError, type ParseError } from "./Diagnostic.js";
 import type { Registry } from "./Filter.js";
@@ -13,10 +13,9 @@ export interface Loader {
   ) => Effect.Effect<Source, LoadError>;
 }
 
-export class TemplateLoader extends Context.Tag("effect-liquid/TemplateLoader")<
-  TemplateLoader,
-  Loader
->() {}
+export class TemplateLoader extends Context.Service<TemplateLoader, Loader>()(
+  "effect-liquid/TemplateLoader",
+) {}
 
 export type MemoryTemplate =
   | string
@@ -88,10 +87,9 @@ export interface TemplateCache {
   readonly stats: () => TemplateCacheStats;
 }
 
-export class TemplateCacheService extends Context.Tag("effect-liquid/TemplateCache")<
-  TemplateCacheService,
-  TemplateCache
->() {}
+export class TemplateCacheService extends Context.Service<TemplateCacheService, TemplateCache>()(
+  "effect-liquid/TemplateCache",
+) {}
 
 export const cacheLayer = (options: TemplateCacheOptions = {}): Layer.Layer<TemplateCacheService> =>
   Layer.sync(TemplateCacheService, () => makeCache(options));
@@ -225,11 +223,11 @@ export const makeCache = (options: TemplateCacheOptions = {}): TemplateCache => 
           return undefined;
         }
         for (const dep of entry.dependencies) {
-          const loaded = yield* Effect.either(loader.load(dep.specifier, dep.referrer, dep.kind));
+          const loaded = yield* Effect.result(loader.load(dep.specifier, dep.referrer, dep.kind));
           if (
-            Either.isLeft(loaded) ||
-            loaded.right.id !== dep.id ||
-            sourceRevision(loaded.right) !== dep.revision
+            Result.isFailure(loaded) ||
+            loaded.success.id !== dep.id ||
+            sourceRevision(loaded.success) !== dep.revision
           ) {
             summaries.delete(key);
             summaryInvalidations++;

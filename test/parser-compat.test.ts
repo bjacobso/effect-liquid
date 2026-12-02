@@ -1,4 +1,4 @@
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { describe, expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -23,9 +23,9 @@ describe("bare bracket context lookup", () => {
   });
   it("classifies malformed raw and comment tags as syntax errors", async () => {
     for (const source of ["{% raw foo %}content", "{% comment foo %}content"]) {
-      const result = await Effect.runPromise(Effect.either(Liquid.parse(source)));
-      expect(Either.isLeft(result) && result.left._tag).toBe("ParseError");
-      if (Either.isLeft(result)) expect(result.left.message).toContain("Invalid");
+      const result = await Effect.runPromise(Effect.result(Liquid.parse(source)));
+      expect(Result.isFailure(result) && result.failure._tag).toBe("ParseError");
+      if (Result.isFailure(result)) expect(result.failure.message).toContain("Invalid");
     }
   });
   it("parses loop control in a for-else branch", async () => {
@@ -51,10 +51,10 @@ it.each([
   ["if", "elsif true", "Unexpected elsif after else"],
 ] as const)("reports invalid %s branch after else", async (tag, extra, message) => {
   const result = await Effect.runPromise(
-    Effect.either(Liquid.parse(`{% ${tag} false %}{% else %}{% ${extra} %}{% end${tag} %}`)),
+    Effect.result(Liquid.parse(`{% ${tag} false %}{% else %}{% ${extra} %}{% end${tag} %}`)),
   );
-  expect(Either.isLeft(result)).toBe(true);
-  if (Either.isLeft(result)) expect(result.left.message).toBe(message);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure.message).toBe(message);
 });
 
 it.each(["else", "elsif true"])("ignores later unless %s sections", async (extra) => {
@@ -70,7 +70,7 @@ it.each([
   ["cycle", "{% cycle x , , > %}"],
 ] as const)("rejects malformed %s syntax that LiquidJS parses", async (_tag, source) => {
   expect(() => new Reference().parse(source)).not.toThrow();
-  const result = await Effect.runPromise(Effect.either(Liquid.parse(source)));
-  expect(Either.isLeft(result)).toBe(true);
-  if (Either.isLeft(result)) expect(result.left._tag).toBe("ParseError");
+  const result = await Effect.runPromise(Effect.result(Liquid.parse(source)));
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure._tag).toBe("ParseError");
 });

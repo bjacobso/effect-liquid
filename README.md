@@ -22,7 +22,7 @@ node scripts/benchmark.mjs --check
 node scripts/fuzz.mjs
 ```
 
-Uses Node.js 22.12+, pnpm 10.20.0, TypeScript 5.9.3, and Effect 3.22.2. CI runs tests on Node 22 and 24, plus separate typecheck, oxlint, and oxfmt checks. The core bundles for browsers without Node builtins; platform filesystem and Node stream adapters live in `effect-liquid/node`. All exports are ESM with TypeScript declarations.
+Uses Node.js 22.12+, pnpm 10.20.0, TypeScript 5.9.3, and Effect 4.2.0. CI runs tests on Node 22 and 24, plus separate typecheck, oxlint, and oxfmt checks. The core bundles for browsers without Node builtins; platform filesystem and Node stream adapters live in `effect-liquid/node`. All exports are ESM with TypeScript declarations.
 
 `pnpm check` runs typechecking, tests, linting, and the formatting check locally. Use `pnpm lint:fix` to apply lint fixes and `pnpm format` to format source, tests, scripts, and configuration. `pnpm benchmark` / `node scripts/benchmark.mjs --check` enforces measured local regression budgets, and `scripts/fuzz.mjs` runs bounded differential fuzzing against the pinned oracle.
 

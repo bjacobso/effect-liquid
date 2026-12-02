@@ -115,10 +115,16 @@ describe("table rows", () => {
       Liquid.parse("{% liquid\ntablerow x in (1..3) cols:2\necho x\nendtablerow\n%}"),
     );
     const stream = Liquid.renderStream(doc).pipe(
-      Stream.provideLayer(Layer.merge(Render.layer(), Loader.memory({}))),
+      Stream.provide(Layer.merge(Render.layer(), Loader.memory({}))),
     );
     await Effect.runPromise(Stream.runCollect(Stream.take(stream, 1)));
-    const result = await Effect.runPromise(Stream.runFold(stream, "", (a, b) => a + b));
+    const result = await Effect.runPromise(
+      Stream.runFold(
+        stream,
+        () => "",
+        (a, b) => a + b,
+      ),
+    );
     expect(result).toBe(await run(doc.source.text));
   });
   it("analyzes collections and column inputs while checking local metadata", async () => {

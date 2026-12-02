@@ -1,4 +1,4 @@
-import { Effect, Either, Fiber } from "effect";
+import { Effect, Result, Fiber } from "effect";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
 import * as T from "../src/Type.js";
@@ -30,23 +30,24 @@ it("returns typed parse results for a deterministic malformed-input corpus", asy
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       text += alphabet[seed % alphabet.length];
     }
-    const result = await Effect.runPromise(Effect.either(Liquid.parse(text)));
-    if (Either.isLeft(result)) expect(result.left._tag).toBe("ParseError");
+    const result = await Effect.runPromise(Effect.result(Liquid.parse(text)));
+    if (Result.isFailure(result)) expect(result.failure._tag).toBe("ParseError");
   }
 });
 it("rejects excessive expression nesting with a typed error", async () => {
   const result = await Effect.runPromise(
-    Effect.either(Liquid.parse(`{{ x ${"| upcase ".repeat(1000)}}}`)),
+    Effect.result(Liquid.parse(`{{ x ${"| upcase ".repeat(1000)}}}`)),
   );
-  expect(Either.isLeft(result) && result.left.message).toContain("limit exceeded");
+  expect(Result.isFailure(result) && result.failure.message).toContain("limit exceeded");
 });
 it("interrupts CPU-heavy render work", async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const d = yield* Liquid.parse("{% for i in (1..100000) %}{{i}}{% endfor %}");
-      const fiber = yield* Effect.fork(Liquid.render(d));
-      yield* Effect.yieldNow();
-      return yield* Fiber.interrupt(fiber);
+      const fiber = yield* Effect.forkChild(Liquid.render(d));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(fiber);
+      return yield* Fiber.await(fiber);
     }).pipe(Effect.provide(Liquid.layer)),
   );
   expect(result._tag).toBe("Failure");
@@ -91,11 +92,11 @@ it("rejects duplicate named arguments explicitly", async () => {
     '{% render "p", x: a, x: b %}',
     "{{ x | default: y, allow_false: a, allow_false: b }}",
   ]) {
-    const result = await Effect.runPromise(Effect.either(Liquid.parse(source)));
-    expect(Either.isLeft(result)).toBe(true);
+    const result = await Effect.runPromise(Effect.result(Liquid.parse(source)));
+    expect(Result.isFailure(result)).toBe(true);
   }
 });
 it("rejects non-finite numeric literals", async () => {
-  const result = await Effect.runPromise(Effect.either(Liquid.parse(`{{ ${"9".repeat(400)} }}`)));
-  expect(Either.isLeft(result) && result.left.message).toBe("Non-finite numeric literal");
+  const result = await Effect.runPromise(Effect.result(Liquid.parse(`{{ ${"9".repeat(400)} }}`)));
+  expect(Result.isFailure(result) && result.failure.message).toBe("Non-finite numeric literal");
 });

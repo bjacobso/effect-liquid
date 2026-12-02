@@ -117,9 +117,11 @@ it("uses the same syntax for embedded predicates and streaming", async () => {
   expect(checked.diagnostics).toEqual([]);
   expect(
     await Effect.runPromise(
-      Stream.runFold(Liquid.renderStream(doc, context), "", (a, b) => a + b).pipe(
-        Effect.provide(Liquid.layer),
-      ),
+      Stream.runFold(
+        Liquid.renderStream(doc, context),
+        () => "",
+        (a, b) => a + b,
+      ).pipe(Effect.provide(Liquid.layer)),
     ),
   ).toBe("1");
 });

@@ -105,7 +105,7 @@ if (engineName === "liquidjs") {
     );
     if (unsupported.length) return { kind: "unsupported-configuration", options: unsupported };
     const parsed = await Effect.runPromise(
-      Effect.either(
+      Effect.result(
         Liquid.parse(fixture.source, {
           groupedExpressions: options.groupedExpressions ?? false,
           ...(options.parseLimit !== undefined ? { maxSourceLength: options.parseLimit } : {}),
@@ -128,7 +128,7 @@ if (engineName === "liquidjs") {
         }),
       ),
     );
-    if (parsed._tag === "Left") return failure(parsed.left, "parse");
+    if (parsed._tag === "Failure") return failure(parsed.failure, "parse");
     if (fixture.operation === "parse") return { kind: "parsed" };
     const services = Layer.merge(
       Render.layer({
@@ -157,11 +157,11 @@ if (engineName === "liquidjs") {
       Loader.memory({ ...options.templates, ...fixture.templates }),
     );
     const result = await Effect.runPromise(
-      Effect.either(Liquid.render(parsed.right, structuredClone(fixture.context ?? {}))).pipe(
+      Effect.result(Liquid.render(parsed.success, structuredClone(fixture.context ?? {}))).pipe(
         Effect.provide(services),
       ),
     );
-    return result._tag === "Left" ? failure(result.left, "render") : output(result.right);
+    return result._tag === "Failure" ? failure(result.failure, "render") : output(result.success);
   };
 } else throw new Error(`Unknown engine: ${engineName}`);
 process.on("message", async (message) => {

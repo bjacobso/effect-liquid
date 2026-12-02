@@ -246,7 +246,7 @@ export const analyzeProject = <E = never, R = never>(
       TemplateLoader
     > =>
       Effect.gen(function* () {
-        yield* Effect.yieldNow();
+        yield* Effect.yieldNow;
         documents.push({ id: doc.source.id, analysis });
         analyzedById.set(doc.source.id, analysis);
         for (const diagnostic of analysis.diagnostics) addDiagnostic(diagnostic);

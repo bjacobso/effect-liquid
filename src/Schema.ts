@@ -1,4 +1,4 @@
-import { Effect, Schema as S, type SchemaAST } from "effect";
+import { Effect, Schema as S, SchemaAST } from "effect";
 import * as T from "./Type.js";
 export interface Projection {
   readonly type: T.Type;
@@ -6,7 +6,7 @@ export interface Projection {
   readonly reasons: readonly string[];
 }
 /** Projects decoded shapes. Refinement predicates and transformation functions are never run. */
-export const fromSchema = <A, I, R>(schema: S.Schema<A, I, R>): Effect.Effect<Projection> =>
+export const fromSchema = <Schema extends S.Top>(schema: Schema): Effect.Effect<Projection> =>
   Effect.sync(() => {
     const reasons = new Set<string>();
     const visiting = new Set<SchemaAST.AST>();
@@ -20,46 +20,47 @@ export const fromSchema = <A, I, R>(schema: S.Schema<A, I, R>): Effect.Effect<Pr
       visiting.add(ast);
       let type: T.Type;
       switch (ast._tag) {
-        case "StringKeyword":
+        case "String":
           type = T.string;
           break;
-        case "NumberKeyword":
+        case "Number":
           type = T.number;
           break;
-        case "BooleanKeyword":
+        case "Boolean":
           type = T.boolean;
+          break;
+        case "Null":
+          type = T.nil;
           break;
         case "Literal":
           type =
-            ast.literal === null
-              ? T.nil
-              : typeof ast.literal === "bigint"
-                ? unknown("BigInt is not a Liquid value")
-                : T.literal(ast.literal);
+            typeof ast.literal === "bigint"
+              ? unknown("BigInt is not a Liquid value")
+              : T.literal(ast.literal);
           break;
-        case "UndefinedKeyword":
-        case "VoidKeyword":
+        case "Undefined":
+        case "Void":
           type = T.missing;
           break;
-        case "NeverKeyword":
+        case "Never":
           type = T.never;
           break;
         case "Union":
           type = T.union(...ast.types.map((t) => visit(t, depth + 1)));
           break;
-        case "TupleType": {
+        case "Arrays": {
           if (ast.elements.length === 0 && ast.rest.length === 1)
-            type = T.array(visit(ast.rest[0]!.type, depth + 1));
+            type = T.array(visit(ast.rest[0]!, depth + 1));
           else if (ast.rest.length) type = unknown("Mixed variadic tuples are unsupported");
           else
             type = T.tuple(
               ...ast.elements.map((e) =>
-                e.isOptional ? T.optional(visit(e.type, depth + 1)) : visit(e.type, depth + 1),
+                SchemaAST.isOptional(e) ? T.optional(visit(e, depth + 1)) : visit(e, depth + 1),
               ),
             );
           break;
         }
-        case "TypeLiteral": {
+        case "Objects": {
           const fields: Record<string, T.Type> = Object.create(null);
           for (const p of ast.propertySignatures) {
             if (typeof p.name === "symbol") {
@@ -67,7 +68,7 @@ export const fromSchema = <A, I, R>(schema: S.Schema<A, I, R>): Effect.Effect<Pr
               continue;
             }
             const field = visit(p.type, depth + 1);
-            fields[String(p.name)] = p.isOptional ? T.optional(field) : field;
+            fields[String(p.name)] = SchemaAST.isOptional(p.type) ? T.optional(field) : field;
           }
           const index = ast.indexSignatures.length
             ? T.union(...ast.indexSignatures.map((i) => visit(i.type, depth + 1)))
@@ -75,14 +76,8 @@ export const fromSchema = <A, I, R>(schema: S.Schema<A, I, R>): Effect.Effect<Pr
           type = T.record(fields, index);
           break;
         }
-        case "Transformation":
-          type = visit(ast.to, depth + 1);
-          break;
-        case "Refinement":
-          type = visit(ast.from, depth + 1);
-          break;
         case "Suspend":
-          type = visit(ast.f(), depth + 1);
+          type = visit(ast.thunk(), depth + 1);
           break;
         default:
           type = unknown(`Unsupported schema node: ${ast._tag}`);
@@ -90,12 +85,12 @@ export const fromSchema = <A, I, R>(schema: S.Schema<A, I, R>): Effect.Effect<Pr
       visiting.delete(ast);
       return type;
     };
-    const type = visit(schema.ast, 0);
+    const type = visit(SchemaAST.toType(schema.ast), 0);
     return {
       type,
       coverage: reasons.size ? ("partial" as const) : ("complete" as const),
       reasons: [...reasons],
     };
   });
-export const decode = <A, I, R>(schema: S.Schema<A, I, R>, input: unknown) =>
-  S.decodeUnknown(schema)(input);
+export const decode = <Schema extends S.Top>(schema: Schema, input: unknown) =>
+  S.decodeUnknownEffect(schema)(input);

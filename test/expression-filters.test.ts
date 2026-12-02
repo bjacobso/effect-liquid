@@ -1,4 +1,4 @@
-import { Context, Effect, Either, Layer, Stream } from "effect";
+import { Context, Effect, Result, Layer, Stream } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { expect, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
@@ -62,7 +62,7 @@ it("short-circuits search predicates", async () => {
   ).toBe('{"good":true}');
 });
 it("preserves Effect services through registered filters inside predicates", async () => {
-  class Threshold extends Context.Tag("test/Threshold")<Threshold, number>() {}
+  class Threshold extends Context.Service<Threshold, number>()("test/Threshold") {}
   const registry = Filter.add(Builtins.registry, "above", {
     run: (value) => Effect.map(Threshold, (threshold) => Number(value) > threshold),
     signature: { input: "any", output: "unknown", minArgs: 0, maxArgs: 0 },
@@ -97,9 +97,9 @@ it("honors native overrides of expression-filter names in rendering and analysis
 it("returns typed predicate parse errors at the containing argument", async () => {
   const doc = await Effect.runPromise(Liquid.parse(`{{ items | where_exp: 'x', 'x >' }}`));
   const result = await Effect.runPromise(
-    Effect.either(Liquid.render(doc, { items: [1] }).pipe(Effect.provide(Liquid.layer))),
+    Effect.result(Liquid.render(doc, { items: [1] }).pipe(Effect.provide(Liquid.layer))),
   );
-  expect(Either.isLeft(result) && result.left._tag).toBe("FilterFailure");
+  expect(Result.isFailure(result) && result.failure._tag).toBe("FilterFailure");
 });
 it("bounds nested expressions and iterations, including predicates with empty output", async () => {
   await expect(
@@ -153,12 +153,18 @@ it("keeps render state isolated across interrupted subscriptions", async () => {
     Liquid.parse(`before{{ items | where_exp: 'x', 'x > 1' | join }}{{x}}`),
   );
   const stream = Liquid.renderStream(doc, { items: [1, 2, 3], x: "outer" }).pipe(
-    Stream.provideLayer(Liquid.layer),
+    Stream.provide(Liquid.layer),
   );
   await Effect.runPromise(Stream.runCollect(Stream.take(stream, 1)));
-  expect(await Effect.runPromise(Stream.runFold(stream, "", (a, b) => a + b))).toBe(
-    "before2 3outer",
-  );
+  expect(
+    await Effect.runPromise(
+      Stream.runFold(
+        stream,
+        () => "",
+        (a, b) => a + b,
+      ),
+    ),
+  ).toBe("before2 3outer");
 });
 
 it("charges predicate compilation against the shared work budget", async () => {

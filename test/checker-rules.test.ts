@@ -105,7 +105,7 @@ describe("SPEC §11 required checker examples", () => {
 
 describe("custom Effect filter run handlers never execute during check()", () => {
   it("never invokes native filter run handlers (sync, failing, or service-requiring)", async () => {
-    class SecretService extends Context.Tag("test/SecretService")<SecretService, string>() {}
+    class SecretService extends Context.Service<SecretService, string>()("test/SecretService") {}
     class BoomError extends Data.TaggedError("BoomError")<Record<never, never>> {}
 
     let sideEffectCalls = 0;

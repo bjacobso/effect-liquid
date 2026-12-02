@@ -104,7 +104,7 @@ describe("Value.normalize", () => {
     const exit = await Effect.runPromiseExit(Value.normalize(input, at, maxNodes));
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
-      const failure = Cause.failureOption(exit.cause);
+      const failure = Cause.findErrorOption(exit.cause);
       expect(Option.isSome(failure)).toBe(true);
       if (Option.isSome(failure)) {
         expect(failure.value).toBeInstanceOf(RenderError);
@@ -404,7 +404,7 @@ describe("node.ts fileLoader", () => {
       );
       expect(Exit.isFailure(unreadableExit)).toBe(true);
       if (Exit.isFailure(unreadableExit)) {
-        const failure = Cause.failureOption(unreadableExit.cause);
+        const failure = Cause.findErrorOption(unreadableExit.cause);
         expect(Option.isSome(failure)).toBe(true);
         if (Option.isSome(failure)) {
           expect(failure.value).toBeInstanceOf(LoadError);

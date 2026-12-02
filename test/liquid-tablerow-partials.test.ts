@@ -1,4 +1,4 @@
-import { Effect, Either, Layer } from "effect";
+import { Effect, Result, Layer } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { describe, expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -17,7 +17,7 @@ const run = (
     ),
   );
 
-const parseEither = (source: string) => Effect.runPromise(Effect.either(Liquid.parse(source)));
+const parseEither = (source: string) => Effect.runPromise(Effect.result(Liquid.parse(source)));
 
 const oracle = (
   source: string,
@@ -61,15 +61,16 @@ describe("liquid block comment and raw edge cases", () => {
 
   it("rejects unclosed nested comment and unclosed raw inside {% liquid %} comment", async () => {
     const unclosedNested = await parseEither("{% liquid\ncomment\n  comment\n  endcomment\n%}");
-    expect(Either.isLeft(unclosedNested)).toBe(true);
-    if (Either.isLeft(unclosedNested)) expect(unclosedNested.left.message).toBe("Unclosed comment");
+    expect(Result.isFailure(unclosedNested)).toBe(true);
+    if (Result.isFailure(unclosedNested))
+      expect(unclosedNested.failure.message).toBe("Unclosed comment");
 
     const unclosedRaw = await parseEither("{% liquid\ncomment\n  raw\n  endcomment\n%}");
-    expect(Either.isLeft(unclosedRaw)).toBe(true);
-    if (Either.isLeft(unclosedRaw)) expect(unclosedRaw.left.message).toBe("Unclosed raw");
+    expect(Result.isFailure(unclosedRaw)).toBe(true);
+    if (Result.isFailure(unclosedRaw)) expect(unclosedRaw.failure.message).toBe("Unclosed raw");
 
     const bareRaw = await parseEither("{% liquid\nraw\n  hello\nendraw\n%}");
-    expect(Either.isLeft(bareRaw)).toBe(true);
+    expect(Result.isFailure(bareRaw)).toBe(true);
   });
 
   it("handles comment delimiter with extra strings while still rejecting malformed comment args", async () => {
@@ -78,8 +79,8 @@ describe("liquid block comment and raw edge cases", () => {
     expect(await run(source)).toBe(await oracle(source));
 
     const bad = await parseEither("{% comment foo %}hello{% endcomment %}");
-    expect(Either.isLeft(bad)).toBe(true);
-    if (Either.isLeft(bad)) expect(bad.left.message).toContain("Invalid comment syntax");
+    expect(Result.isFailure(bad)).toBe(true);
+    if (Result.isFailure(bad)) expect(bad.failure.message).toContain("Invalid comment syntax");
   });
 });
 

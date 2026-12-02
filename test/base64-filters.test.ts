@@ -81,7 +81,7 @@ it("keeps stream output equivalent and applies the shared output limit", async (
     await Effect.runPromise(
       Stream.runFold(
         Liquid.renderStream(doc, { value: "hello" }),
-        "",
+        () => "",
         (left, right) => left + right,
       ).pipe(Effect.provide(Liquid.layer)),
     ),

@@ -1,4 +1,4 @@
-import { Clock, Effect, FiberRef } from "effect";
+import { Clock, Context, Effect } from "effect";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { DateOptions, Filter, FilterCallContext, Signature } from "./Filter.js";
 import { isDate, stringify, type Value } from "./Value.js";
@@ -7,7 +7,10 @@ export type { DateOptions };
 
 export const DEFAULT_DATE_FORMAT = "%A, %B %-e, %Y at %-l:%M %P %z";
 
-export const dateOptionsRef = /*#__PURE__*/ FiberRef.unsafeMake<DateOptions>({});
+export const dateOptionsRef = /*#__PURE__*/ Context.Reference<DateOptions>(
+  "effect-liquid/DateOptions",
+  { defaultValue: () => ({}) },
+);
 
 const months = [
   "January",
@@ -301,7 +304,7 @@ export const filters: readonly [string, Filter<BuiltinFilterError>][] = [
     signature: signatures[name]!,
     allocation: (value, args, context) => allocation(name, value, args, context),
     run: (value, args, _named, context) =>
-      Effect.flatMap(FiberRef.get(dateOptionsRef), (options) =>
+      Effect.flatMap(dateOptionsRef, (options) =>
         Effect.flatMap(
           value === "now" || value === "today" ? Clock.currentTimeMillis : Effect.succeed(0),
           (nowMillis) =>

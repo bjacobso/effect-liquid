@@ -248,14 +248,14 @@ entries.push([
         const pool: Value[] = isArray(v) ? [...v] : [...stringify(v)];
         if (single) {
           if (pool.length === 0) return null;
-          const index = yield* Random.nextIntBetween(0, pool.length);
+          const index = yield* Random.nextIntBetween(0, pool.length, { halfOpen: true });
           return pool[index] ?? null;
         }
         const requested = Math.trunc(numeric(a[0]));
         if (Number.isNaN(requested) || requested <= 0 || pool.length === 0) return [];
         const count = Math.min(requested, pool.length);
         for (let i = 0; i < count; i++) {
-          const j = yield* Random.nextIntBetween(i, pool.length);
+          const j = yield* Random.nextIntBetween(i, pool.length, { halfOpen: true });
           const temp = pool[i]!;
           pool[i] = pool[j]!;
           pool[j] = temp;

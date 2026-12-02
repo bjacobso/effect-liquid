@@ -1,4 +1,4 @@
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -39,13 +39,13 @@ it("reports typed failures for non-arrays and omitted append/prepend arguments",
   ] as const) {
     const doc = await Effect.runPromise(Liquid.parse(source));
     const result = await Effect.runPromise(
-      Effect.either(Liquid.render(doc, { value }).pipe(Effect.provide(Liquid.layer))),
+      Effect.result(Liquid.render(doc, { value }).pipe(Effect.provide(Liquid.layer))),
     );
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("FilterFailure");
-      if (result.left._tag === "FilterFailure")
-        expect(result.left.cause._tag).toBe("BuiltinFilterError");
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("FilterFailure");
+      if (result.failure._tag === "FilterFailure")
+        expect(result.failure.cause._tag).toBe("BuiltinFilterError");
     }
     await expect(new Reference().parseAndRender(source, { value })).rejects.toThrow();
   }

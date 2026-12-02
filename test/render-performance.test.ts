@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Either, Exit, Fiber, Layer, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Result, Exit, Fiber, Layer, Stream } from "effect";
 import { expect, expectTypeOf, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
 import type { BuiltinFilterError } from "../src/Diagnostic.js";
@@ -14,7 +14,11 @@ it("renders 10,000 outputs within a generous scheduling regression budget", asyn
   const expected = Array.from({ length: 10_000 }, (_, i) => String(i + 1)).join("");
   for (const render of [
     Liquid.render(document),
-    Stream.runFold(Liquid.renderStream(document), "", (a, b) => a + b),
+    Stream.runFold(
+      Liquid.renderStream(document),
+      () => "",
+      (a, b) => a + b,
+    ),
   ]) {
     const runnable = render.pipe(Effect.provide(Liquid.layer));
     await Effect.runPromise(runnable);
@@ -29,7 +33,7 @@ it("renders 10,000 outputs within a generous scheduling regression budget", asyn
 });
 
 it("keeps typed filter services and errors in the stream driver", async () => {
-  class Suffix extends Context.Tag("test/render-performance/Suffix")<Suffix, string>() {}
+  class Suffix extends Context.Service<Suffix, string>()("test/render-performance/Suffix") {}
   class Rejected extends Data.TaggedError("Rejected")<Record<never, never>> {}
   const registry = Filter.add(Builtins.registry, "suffix", {
     run: (value) =>
@@ -40,20 +44,22 @@ it("keeps typed filter services and errors in the stream driver", async () => {
       }),
   });
   const document = await Effect.runPromise(Liquid.parse("{{ 1 | suffix }}"));
-  const stream = Liquid.renderStream(document, {}, registry).pipe(
-    Stream.provideSomeLayer(Liquid.layer),
-  );
-  expectTypeOf<Stream.Stream.Context<typeof stream>>().toEqualTypeOf<Suffix>();
+  const stream = Liquid.renderStream(document, {}, registry).pipe(Stream.provide(Liquid.layer));
+  expectTypeOf<Stream.Services<typeof stream>>().toEqualTypeOf<Suffix>();
   expectTypeOf<
-    Extract<Stream.Stream.Error<typeof stream>, { _tag: "FilterFailure" }>["cause"]
+    Extract<Stream.Error<typeof stream>, { _tag: "FilterFailure" }>["cause"]
   >().toEqualTypeOf<BuiltinFilterError | Rejected>();
   const output = await Effect.runPromise(
-    Stream.runFold(stream, "", (a, b) => a + b).pipe(Effect.provideService(Suffix, "!")),
+    Stream.runFold(
+      stream,
+      () => "",
+      (a, b) => a + b,
+    ).pipe(Effect.provideService(Suffix, "!")),
   );
   expect(output).toBe("1!");
   const failing = await Effect.runPromise(Liquid.parse("prefix{{ 0 | suffix }}"));
   const result = await Effect.runPromise(
-    Effect.either(
+    Effect.result(
       Stream.runDrain(Liquid.renderStream(failing, {}, registry)).pipe(
         Effect.provide(Liquid.layer),
         Effect.provideService(Suffix, "!"),
@@ -61,7 +67,9 @@ it("keeps typed filter services and errors in the stream driver", async () => {
     ),
   );
   expect(
-    Either.isLeft(result) && result.left._tag === "FilterFailure" && result.left.cause._tag,
+    Result.isFailure(result) &&
+      result.failure._tag === "FilterFailure" &&
+      result.failure.cause._tag,
   ).toBe("Rejected");
 });
 
@@ -95,7 +103,7 @@ it("emits prior pure output before a late strict-variable failure", async () => 
   const document = await Effect.runPromise(Liquid.parse("before{{ missing }}"));
   const seen: string[] = [];
   const result = await Effect.runPromise(
-    Effect.either(
+    Effect.result(
       Stream.runForEach(Liquid.renderStream(document), (chunk) =>
         Effect.sync(() => {
           seen.push(chunk);
@@ -104,7 +112,7 @@ it("emits prior pure output before a late strict-variable failure", async () => 
     ),
   );
   expect(seen).toEqual(["before"]);
-  expect(Either.isLeft(result) && result.left._tag).toBe("RenderError");
+  expect(Result.isFailure(result) && result.failure._tag).toBe("RenderError");
 });
 
 it("does not advance effectful producers while a consumer is blocked", async () => {
@@ -116,13 +124,13 @@ it("does not advance effectful producers while a consumer is blocked", async () 
     Effect.gen(function* () {
       const received = yield* Deferred.make<void>();
       const document = yield* Liquid.parse("{% for i in (1..10000) %}{{ i | count }}{% endfor %}");
-      const consumer = yield* Effect.fork(
+      const consumer = yield* Effect.forkChild(
         Stream.runForEach(Liquid.renderStream(document, {}, registry), () =>
-          Effect.zipRight(Deferred.succeed(received, undefined), Effect.never),
+          Effect.andThen(Deferred.succeed(received, undefined), Effect.never),
         ),
       );
       yield* Deferred.await(received);
-      yield* Effect.yieldNow();
+      yield* Effect.yieldNow;
       const produced = calls;
       yield* Fiber.interrupt(consumer);
       return produced;
@@ -138,12 +146,13 @@ it.each([false, true])("interrupts empty large loops (stream=%s)", async (stream
       const render = stream
         ? Stream.runDrain(Liquid.renderStream(document))
         : Liquid.render(document);
-      const fiber = yield* Effect.fork(render);
-      yield* Effect.yieldNow();
-      return yield* Fiber.interrupt(fiber);
+      const fiber = yield* Effect.forkChild(render);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(fiber);
+      return yield* Fiber.await(fiber);
     }).pipe(Effect.provide(Liquid.layer)),
   );
-  expect(Exit.isInterrupted(result)).toBe(true);
+  expect(Exit.hasInterrupts(result)).toBe(true);
 });
 
 it.each(["ascii", "é", "漢", "😀", "\ud800", "\udc00", "\ud800A\udc00", "\ud800😀"])(
@@ -153,13 +162,17 @@ it.each(["ascii", "é", "漢", "😀", "\ud800", "\udc00", "\ud800A\udc00", "\ud
     const bytes = new TextEncoder().encode(value).length * 2;
     for (const stream of [false, true]) {
       const render = stream
-        ? Stream.runFold(Liquid.renderStream(document, { value }), "", (a, b) => a + b)
+        ? Stream.runFold(
+            Liquid.renderStream(document, { value }),
+            () => "",
+            (a, b) => a + b,
+          )
         : Liquid.render(document, { value });
       const provide = (maxOutputBytes: number) =>
         Effect.provide(Layer.merge(Render.layer({ maxOutputBytes }), Loader.memory()));
       expect(await Effect.runPromise(render.pipe(provide(bytes)))).toBe(`${value}${value}`);
-      const result = await Effect.runPromise(Effect.either(render.pipe(provide(bytes - 1))));
-      expect(Either.isLeft(result) && result.left.message).toBe("Output limit exceeded");
+      const result = await Effect.runPromise(Effect.result(render.pipe(provide(bytes - 1))));
+      expect(Result.isFailure(result) && result.failure.message).toBe("Output limit exceeded");
     }
   },
 );
@@ -179,7 +192,7 @@ it.each([false, true])(
       [{ maxIterations: 1 }, "Iteration limit exceeded"],
     ] as const) {
       const result = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           render.pipe(
             Effect.provide(
               Layer.merge(
@@ -190,7 +203,7 @@ it.each([false, true])(
           ),
         ),
       );
-      expect(Either.isLeft(result) && result.left.message).toBe(message);
+      expect(Result.isFailure(result) && result.failure.message).toBe(message);
     }
   },
 );
@@ -204,7 +217,7 @@ it.each([false, true])(
         const started = yield* Deferred.make<void>();
         const registry = Filter.add(Builtins.registry, "wait", {
           run: () =>
-            Effect.zipRight(Deferred.succeed(started, undefined), Effect.never).pipe(
+            Effect.andThen(Deferred.succeed(started, undefined), Effect.never).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   released = true;
@@ -216,7 +229,7 @@ it.each([false, true])(
         const render = stream
           ? Stream.runDrain(Liquid.renderStream(document, {}, registry))
           : Liquid.render(document, {}, registry);
-        const fiber = yield* Effect.fork(render);
+        const fiber = yield* Effect.forkChild(render);
         yield* Deferred.await(started);
         yield* Fiber.interrupt(fiber);
       }).pipe(

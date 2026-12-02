@@ -134,11 +134,11 @@ describe("release verification", () => {
       `installed effect ${effectPkg.version} satisfies ${effectPeer}`,
     ).toBe(true);
 
-    // @effect/platform and @effect/platform-node must be optional peerDependencies, not runtime dependencies
+    // @effect/platform-node must be an optional peerDependency, not a runtime dependency
+    // (FileSystem and Path are built into effect v4, so @effect/platform is no longer needed)
     expect(pkg.dependencies).toBeUndefined();
-    expect(pkg.peerDependencies["@effect/platform"]).toMatch(/^\^\d+\.\d+\.\d+$/);
+    expect(pkg.peerDependencies["@effect/platform"]).toBeUndefined();
     expect(pkg.peerDependencies["@effect/platform-node"]).toMatch(/^\^\d+\.\d+\.\d+$/);
-    expect(pkg.peerDependenciesMeta?.["@effect/platform"]?.optional).toBe(true);
     expect(pkg.peerDependenciesMeta?.["@effect/platform-node"]?.optional).toBe(true);
 
     // LiquidJS must never be a runtime or peer dependency

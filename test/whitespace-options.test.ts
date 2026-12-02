@@ -84,16 +84,18 @@ it("snapshots options and inherits them through partial rendering and project tr
   ).toEqual([]);
   expect(
     await Effect.runPromise(
-      Stream.runFold(Liquid.renderStream(doc, { name: "X" }), "", (a, b) => a + b).pipe(
-        Effect.provide(services),
-      ),
+      Stream.runFold(
+        Liquid.renderStream(doc, { name: "X" }),
+        () => "",
+        (a, b) => a + b,
+      ).pipe(Effect.provide(services)),
     ),
   ).toBe("aXb");
 });
 it("rejects non-boolean whitespace options with a typed parse error", async () => {
   const result = await Effect.runPromise(
-    Effect.either(Liquid.parse("x", { greedy: "yes" } as unknown as ParseOptions)),
+    Effect.result(Liquid.parse("x", { greedy: "yes" } as unknown as ParseOptions)),
   );
-  expect(result._tag).toBe("Left");
-  if (result._tag === "Left") expect(result.left._tag).toBe("ParseError");
+  expect(result._tag).toBe("Failure");
+  if (result._tag === "Failure") expect(result.failure._tag).toBe("ParseError");
 });

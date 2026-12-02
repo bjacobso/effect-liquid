@@ -87,10 +87,18 @@ describe("partial bindings", () => {
     ).rejects.toThrow("Iteration limit");
     const doc = await Effect.runPromise(Liquid.parse(source));
     const stream = Liquid.renderStream(doc, { items: [1, 2, 3] }).pipe(
-      Stream.provideLayer(Layer.merge(Render.layer(), Loader.memory(templates))),
+      Stream.provide(Layer.merge(Render.layer(), Loader.memory(templates))),
     );
     await Effect.runPromise(Stream.runCollect(Stream.take(stream, 1)));
-    expect(await Effect.runPromise(Stream.runFold(stream, "", (a, b) => a + b))).toBe("123");
+    expect(
+      await Effect.runPromise(
+        Stream.runFold(
+          stream,
+          () => "",
+          (a, b) => a + b,
+        ),
+      ),
+    ).toBe("123");
   });
   it("maps project inputs through object and item bindings and checks child item types", async () => {
     const source = '{% render "card" with user as person %}{% render "row" for items as item %}';

@@ -1,4 +1,4 @@
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -79,11 +79,11 @@ it("rejects non-finite rounding and division results at the Liquid value boundar
     const result = await Effect.runPromise(
       Effect.flatMap(Liquid.parse(source), (doc) => Liquid.render(doc)).pipe(
         Effect.provide(Liquid.layer),
-        Effect.either,
+        Effect.result,
       ),
     );
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result)) expect(result.left._tag).toBe("RenderError");
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) expect(result.failure._tag).toBe("RenderError");
   }
 });
 

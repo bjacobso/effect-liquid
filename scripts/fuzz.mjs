@@ -276,9 +276,7 @@ for (let i = 0; i < count; i++) {
     if (i < 50) {
       const chunks = await Effect.runPromise(
         Stream.runCollect(
-          Liquid.renderStream(doc, structuredClone(context)).pipe(
-            Stream.provideLayer(Liquid.layer),
-          ),
+          Liquid.renderStream(doc, structuredClone(context)).pipe(Stream.provide(Liquid.layer)),
         ),
       );
       streamOut = Array.from(chunks).join("");

@@ -158,7 +158,7 @@ describe("Date host values", () => {
       const exit = await Effect.runPromiseExit(Value.normalize(input, at));
       expect(Exit.isFailure(exit)).toBe(true);
       if (Exit.isFailure(exit)) {
-        const failure = Cause.failureOption(exit.cause);
+        const failure = Cause.findErrorOption(exit.cause);
         expect(Option.isSome(failure)).toBe(true);
         if (Option.isSome(failure)) {
           expect(failure.value).toBeInstanceOf(RenderError);
@@ -199,7 +199,7 @@ describe("undefined vs null own properties under strictVariables", () => {
       const exit = await renderExitWith(template, ctx, { strictVariables: true });
       expect(Exit.isFailure(exit), template).toBe(true);
       if (Exit.isFailure(exit)) {
-        const failure = Cause.failureOption(exit.cause);
+        const failure = Cause.findErrorOption(exit.cause);
         expect(Option.isSome(failure)).toBe(true);
         if (Option.isSome(failure)) {
           expect(failure.value).toBeInstanceOf(RenderError);

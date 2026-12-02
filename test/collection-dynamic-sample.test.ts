@@ -25,7 +25,7 @@ const renderWithSeed = (source: string, context: object, seed: string | number) 
   Effect.runPromise(
     Effect.flatMap(Liquid.parse(source), (document) => Liquid.render(document, context)).pipe(
       Effect.provide(Liquid.layer),
-      Effect.withRandom(Random.make(seed)),
+      Random.withSeed(seed),
     ),
   );
 

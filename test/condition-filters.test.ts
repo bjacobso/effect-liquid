@@ -308,7 +308,7 @@ describe("filter pipelines inside conditions", () => {
     );
     expect(Exit.isFailure(undefinedExit)).toBe(true);
     if (Exit.isFailure(undefinedExit)) {
-      const failure = Cause.failureOption(undefinedExit.cause);
+      const failure = Cause.findErrorOption(undefinedExit.cause);
       expect(Option.isSome(failure)).toBe(true);
       if (Option.isSome(failure)) {
         expect(failure.value).toBeInstanceOf(RenderError);

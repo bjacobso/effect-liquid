@@ -1,14 +1,5 @@
-import {
-  Context,
-  Data,
-  Duration,
-  Effect,
-  Either,
-  Layer,
-  Stream,
-  TestClock,
-  TestContext,
-} from "effect";
+import { Context, Data, Duration, Effect, Layer, Result, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
 import * as Render from "../src/Render.js";
@@ -23,10 +14,9 @@ class SecondaryTagError extends Data.TaggedError("SecondaryTagError")<{
   readonly code: number;
 }> {}
 
-class PrefixService extends Context.Tag("test/PrefixService")<
-  PrefixService,
-  { readonly prefix: string }
->() {}
+class PrefixService extends Context.Service<PrefixService, { readonly prefix: string }>()(
+  "test/PrefixService",
+) {}
 
 describe("Effect-native runtime idioms", () => {
   describe("TestClock determinism", () => {
@@ -44,7 +34,7 @@ describe("Effect-native runtime idioms", () => {
         const second = yield* Liquid.render(doc, {});
 
         return { first, second };
-      }).pipe(Effect.provide(Layer.merge(Liquid.layer, TestContext.TestContext)));
+      }).pipe(Effect.provide(Layer.merge(Liquid.layer, TestClock.layer())));
 
       const result = await Effect.runPromise(program);
       expect(result.first).toBe("2025-06-15 12:34:56|2025-06-15|2025-06-15T12:34:56+00:00");
@@ -68,7 +58,7 @@ describe("Effect-native runtime idioms", () => {
 
       // Exceeding maxRenderMs fails deterministically on the next tick
       const exceeded = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             yield* TestClock.setTime(1_000_000);
             const doc = yield* Liquid.parse('{% advance_clock 50 %}{{ "after" }}', { tags });
@@ -78,19 +68,19 @@ describe("Effect-native runtime idioms", () => {
               Layer.mergeAll(
                 Render.layer({ maxRenderMs: 25 }),
                 TemplateLoader.memory(),
-                TestContext.TestContext,
+                TestClock.layer(),
               ),
             ),
           ),
         ),
       );
 
-      expect(Either.isLeft(exceeded)).toBe(true);
-      if (Either.isLeft(exceeded)) {
-        expect(exceeded.left._tag).toBe("RenderError");
-        if (exceeded.left._tag === "RenderError") {
-          expect(exceeded.left.code).toBe("ResourceLimitExceeded");
-          expect(exceeded.left.message).toBe("Render time limit exceeded");
+      expect(Result.isFailure(exceeded)).toBe(true);
+      if (Result.isFailure(exceeded)) {
+        expect(exceeded.failure._tag).toBe("RenderError");
+        if (exceeded.failure._tag === "RenderError") {
+          expect(exceeded.failure.code).toBe("ResourceLimitExceeded");
+          expect(exceeded.failure.message).toBe("Render time limit exceeded");
         }
       }
 
@@ -105,7 +95,7 @@ describe("Effect-native runtime idioms", () => {
             Layer.mergeAll(
               Render.layer({ maxRenderMs: 100 }),
               TemplateLoader.memory(),
-              TestContext.TestContext,
+              TestClock.layer(),
             ),
           ),
         ),
@@ -245,14 +235,14 @@ describe("Effect-native runtime idioms", () => {
       });
 
       // Compile-time verification of E and R accumulation through pipe + dual combinators
-      type ProgramError = Effect.Effect.Error<typeof program>;
+      type ProgramError = Effect.Error<typeof program>;
       type TagCause = Extract<ProgramError, { readonly _tag: "TagFailure" }>["cause"];
       const _e1: TagCause = new CustomTagError({ reason: "ok" });
       const _e2: TagCause = new SecondaryTagError({ code: 403 });
       expect(_e1._tag).toBe("CustomTagError");
       expect(_e2._tag).toBe("SecondaryTagError");
 
-      type ProgramContext = Effect.Effect.Context<typeof program>;
+      type ProgramContext = Effect.Services<typeof program>;
       const _requiresPrefix: PrefixService extends ProgramContext ? true : false = true;
       expect(_requiresPrefix).toBe(true);
 
@@ -315,7 +305,7 @@ describe("Effect-native runtime idioms", () => {
 
       // Uncaught RenderError from ctx.evaluate propagates as RenderError (not wrapped in TagFailure)
       const propagatedRender = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% raw_eval nonexistent %}", { tags });
             return yield* Liquid.render(doc, {}, undefined, tags);
@@ -326,11 +316,11 @@ describe("Effect-native runtime idioms", () => {
           ),
         ),
       );
-      expect(Either.isLeft(propagatedRender)).toBe(true);
-      if (Either.isLeft(propagatedRender)) {
-        expect(propagatedRender.left._tag).toBe("RenderError");
-        if (propagatedRender.left._tag === "RenderError") {
-          expect(propagatedRender.left.code).toBe("MissingVariable");
+      expect(Result.isFailure(propagatedRender)).toBe(true);
+      if (Result.isFailure(propagatedRender)) {
+        expect(propagatedRender.failure._tag).toBe("RenderError");
+        if (propagatedRender.failure._tag === "RenderError") {
+          expect(propagatedRender.failure.code).toBe("MissingVariable");
         }
       }
     });
@@ -389,7 +379,7 @@ describe("Effect-native runtime idioms", () => {
 
       // Uncaught inner TagFailure propagates directly without double-wrapping
       const propagatedInner = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% passthrough %}{% boom %}{% endpassthrough %}", {
               tags,
@@ -398,12 +388,14 @@ describe("Effect-native runtime idioms", () => {
           }).pipe(Effect.provide(Liquid.layer)),
         ),
       );
-      expect(Either.isLeft(propagatedInner)).toBe(true);
-      if (Either.isLeft(propagatedInner)) {
-        expect(propagatedInner.left._tag).toBe("TagFailure");
-        if (propagatedInner.left._tag === "TagFailure") {
-          expect(propagatedInner.left.name).toBe("boom");
-          expect(propagatedInner.left.cause).toEqual(new CustomTagError({ reason: "inner-boom" }));
+      expect(Result.isFailure(propagatedInner)).toBe(true);
+      if (Result.isFailure(propagatedInner)) {
+        expect(propagatedInner.failure._tag).toBe("TagFailure");
+        if (propagatedInner.failure._tag === "TagFailure") {
+          expect(propagatedInner.failure.name).toBe("boom");
+          expect(propagatedInner.failure.cause).toEqual(
+            new CustomTagError({ reason: "inner-boom" }),
+          );
         }
       }
     });

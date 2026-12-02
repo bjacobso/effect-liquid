@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Either, Layer, Ref, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Layer, Ref, Result, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
 import * as Filter from "../src/Filter.js";
@@ -9,7 +9,7 @@ import * as StreamAdapter from "../src/StreamAdapter.js";
 import * as Loader from "../src/TemplateLoader.js";
 
 class BoomError extends Data.TaggedError("BoomError")<{ readonly at: number }> {}
-class TagPrefix extends Context.Tag("test/TagPrefix")<TagPrefix, string>() {}
+class TagPrefix extends Context.Service<TagPrefix, string>()("test/TagPrefix") {}
 
 describe("pull-driven renderStream", () => {
   it("evaluates only as many loop iterations as the consumer pulls via Stream.take", async () => {
@@ -106,7 +106,7 @@ describe("pull-driven renderStream", () => {
     );
     const seen: string[] = [];
     const result = await Effect.runPromise(
-      Effect.either(
+      Effect.result(
         Stream.runForEach(Liquid.renderStream(doc, {}, registry), (chunk) =>
           Effect.sync(() => {
             seen.push(chunk);
@@ -115,11 +115,11 @@ describe("pull-driven renderStream", () => {
       ).pipe(Effect.provide(Liquid.layer)),
     );
     expect(seen).toEqual(["1,", "2,"]);
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("FilterFailure");
-      if (result.left._tag === "FilterFailure") {
-        expect(result.left.cause).toEqual(new BoomError({ at: 3 }));
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("FilterFailure");
+      if (result.failure._tag === "FilterFailure") {
+        expect(result.failure.cause).toEqual(new BoomError({ at: 3 }));
       }
     }
   });
@@ -141,16 +141,16 @@ describe("bounded buffering for capture and layout", () => {
       ),
     );
     const result = await Effect.runPromise(
-      Effect.either(Liquid.render(doc, {}, registry)).pipe(
+      Effect.result(Liquid.render(doc, {}, registry)).pipe(
         Effect.provide(Layer.merge(Render.layer({ maxCaptureBytes: 25 }), Loader.memory({}))),
       ),
     );
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("RenderError");
-      if (result.left._tag === "RenderError") {
-        expect(result.left.code).toBe("ResourceLimitExceeded");
-        expect(result.left.message).toContain("Capture buffer limit");
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("RenderError");
+      if (result.failure._tag === "RenderError") {
+        expect(result.failure.code).toBe("ResourceLimitExceeded");
+        expect(result.failure.message).toContain("Capture buffer limit");
       }
     }
     // 2 chunks = 20 bytes (ok), 3rd chunk = 30 bytes > 25 -> fails on 3rd iteration without running 4..1000
@@ -171,13 +171,13 @@ describe("bounded buffering for capture and layout", () => {
 
     // 10 bytes captured exceeds maxOutputBytes: 8
     const fail = await Effect.runPromise(
-      Effect.either(Liquid.render(doc)).pipe(
+      Effect.result(Liquid.render(doc)).pipe(
         Effect.provide(Layer.merge(Render.layer({ maxOutputBytes: 8 }), Loader.memory({}))),
       ),
     );
-    expect(Either.isLeft(fail)).toBe(true);
-    if (Either.isLeft(fail) && fail.left._tag === "RenderError") {
-      expect(fail.left.code).toBe("ResourceLimitExceeded");
+    expect(Result.isFailure(fail)).toBe(true);
+    if (Result.isFailure(fail) && fail.failure._tag === "RenderError") {
+      expect(fail.failure.code).toBe("ResourceLimitExceeded");
     }
   });
 
@@ -201,16 +201,16 @@ describe("bounded buffering for capture and layout", () => {
       Liquid.parse('{% layout "base" %}{% for i in (1..1000) %}{{ i | chunk10 }}{% endfor %}'),
     );
     const layoutResult = await Effect.runPromise(
-      Effect.either(Liquid.render(layoutDoc, {}, registry)).pipe(
+      Effect.result(Liquid.render(layoutDoc, {}, registry)).pipe(
         Effect.provide(
           Layer.merge(Render.layer({ maxCaptureBytes: 25 }), Loader.memory(templates)),
         ),
       ),
     );
-    expect(Either.isLeft(layoutResult)).toBe(true);
-    if (Either.isLeft(layoutResult) && layoutResult.left._tag === "RenderError") {
-      expect(layoutResult.left.code).toBe("ResourceLimitExceeded");
-      expect(layoutResult.left.message).toContain("Layout buffer limit");
+    expect(Result.isFailure(layoutResult)).toBe(true);
+    if (Result.isFailure(layoutResult) && layoutResult.failure._tag === "RenderError") {
+      expect(layoutResult.failure.code).toBe("ResourceLimitExceeded");
+      expect(layoutResult.failure.message).toContain("Layout buffer limit");
     }
     expect(evaluations).toBe(3);
 
@@ -220,16 +220,16 @@ describe("bounded buffering for capture and layout", () => {
       Liquid.parse('{% layout "superBase" %}{% block title %}{{ block.super }}{% endblock %}'),
     );
     const superResult = await Effect.runPromise(
-      Effect.either(Liquid.render(superDoc, {}, registry)).pipe(
+      Effect.result(Liquid.render(superDoc, {}, registry)).pipe(
         Effect.provide(
           Layer.merge(Render.layer({ maxCaptureBytes: 25 }), Loader.memory(templates)),
         ),
       ),
     );
-    expect(Either.isLeft(superResult)).toBe(true);
-    if (Either.isLeft(superResult) && superResult.left._tag === "RenderError") {
-      expect(superResult.left.code).toBe("ResourceLimitExceeded");
-      expect(superResult.left.message).toContain("Layout buffer limit");
+    expect(Result.isFailure(superResult)).toBe(true);
+    if (Result.isFailure(superResult) && superResult.failure._tag === "RenderError") {
+      expect(superResult.failure.code).toBe("ResourceLimitExceeded");
+      expect(superResult.failure.message).toContain("Layout buffer limit");
     }
     expect(evaluations).toBe(3);
   });
@@ -237,14 +237,14 @@ describe("bounded buffering for capture and layout", () => {
   it("rejects invalid maxCaptureBytes configuration", async () => {
     const doc = await Effect.runPromise(Liquid.parse("hi"));
     const result = await Effect.runPromise(
-      Effect.either(Liquid.render(doc)).pipe(
+      Effect.result(Liquid.render(doc)).pipe(
         Effect.provide(Layer.merge(Render.layer({ maxCaptureBytes: 0 }), Loader.memory({}))),
       ),
     );
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result) && result.left._tag === "RenderError") {
-      expect(result.left.code).toBe("InvalidOperation");
-      expect(result.left.message).toContain("maxCaptureBytes");
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result) && result.failure._tag === "RenderError") {
+      expect(result.failure.code).toBe("InvalidOperation");
+      expect(result.failure.message).toContain("maxCaptureBytes");
     }
   });
 });
@@ -265,7 +265,7 @@ describe("Web ReadableStream adapters", () => {
 
     // String ReadableStream with strict zero-prefetch pull
     const stringStream = StreamAdapter.toReadableStream(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
     );
     expect(evaluations).toBe(0);
     const reader = stringStream.getReader();
@@ -281,7 +281,7 @@ describe("Web ReadableStream adapters", () => {
     // Byte ReadableStream full decode
     const shortDoc = await Effect.runPromise(Liquid.parse("Hello, 😀 {{ name }}!"));
     const byteStream = StreamAdapter.toByteReadableStream(
-      Liquid.renderStream(shortDoc, { name: "世界" }).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(shortDoc, { name: "世界" }).pipe(Stream.provide(Liquid.layer)),
     );
     const byteReader = byteStream.getReader();
     const chunks: Uint8Array[] = [];
@@ -306,7 +306,7 @@ describe("Web ReadableStream adapters", () => {
       Liquid.parse("{% for i in (1..4) %}{{ i | boom }}{% endfor %}"),
     );
     const webStream = Liquid.toReadableStream(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
     );
     const reader = webStream.getReader();
     expect(await reader.read()).toEqual({ done: false, value: "v1" });
@@ -329,7 +329,7 @@ describe("Web ReadableStream adapters", () => {
     });
     const doc = await Effect.runPromise(Liquid.parse("prefix-{{ 1 | hang }}"));
     const webStream = Liquid.toReadableStream(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
     );
     const reader = webStream.getReader();
     expect(await reader.read()).toEqual({ done: false, value: "prefix-" });
@@ -363,7 +363,7 @@ describe("Node Readable adapter", () => {
   it("streams UTF-8 strings and raw Buffers matching render()", async () => {
     const doc = await Effect.runPromise(Liquid.parse("Hello, 😀 {{ name }}!"));
     const textReadable = toNodeReadable(
-      Liquid.renderStream(doc, { name: "Node" }).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, { name: "Node" }).pipe(Stream.provide(Liquid.layer)),
     );
     let text = "";
     for await (const chunk of textReadable) {
@@ -373,7 +373,7 @@ describe("Node Readable adapter", () => {
     expect(text).toBe("Hello, 😀 Node!");
 
     const bufferReadable = toNodeReadable(
-      Liquid.renderStream(doc, { name: "Buf" }).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, { name: "Buf" }).pipe(Stream.provide(Liquid.layer)),
       { encoding: null },
     );
     const buffers: Buffer[] = [];
@@ -397,7 +397,7 @@ describe("Node Readable adapter", () => {
       Liquid.parse("{% for i in (1..1000) %}{{ i | pad }}{% endfor %}"),
     );
     const readable = toNodeReadable(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
       { highWaterMark: 16 },
     );
 
@@ -431,7 +431,7 @@ describe("Node Readable adapter", () => {
       Liquid.parse("{% for i in (1..4) %}{{ i | boom }}{% endfor %}"),
     );
     const readable = toNodeReadable(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
     );
     const seen: string[] = [];
     let caught: unknown;
@@ -462,7 +462,7 @@ describe("Node Readable adapter", () => {
     });
     const doc = await Effect.runPromise(Liquid.parse("{{ 1 | hang }}"));
     const readable = toNodeReadable(
-      Liquid.renderStream(doc, {}, registry).pipe(Stream.provideLayer(Liquid.layer)),
+      Liquid.renderStream(doc, {}, registry).pipe(Stream.provide(Liquid.layer)),
     );
     // Kick off reading
     readable.resume();

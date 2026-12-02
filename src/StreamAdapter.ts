@@ -1,8 +1,8 @@
-import { Effect, Function as Fn, Runtime, type Stream } from "effect";
+import { Context, Effect, Function as Fn, type Stream } from "effect";
 import { isStream, makePullDriver } from "./PullDriver.js";
 
 export interface ReadableStreamOptions<R = never> {
-  readonly runtime?: Runtime.Runtime<R>;
+  readonly context?: Context.Context<R>;
   /**
    * Queuing strategy highWaterMark for the returned Web ReadableStream.
    * Defaults to `0` so upstream pulls happen strictly on consumer `read()`.
@@ -14,11 +14,11 @@ const textEncoder = /*#__PURE__*/ new TextEncoder();
 
 function createWebStream<A, E, R>(
   stream: Stream.Stream<string, E, R>,
-  runtime: Runtime.Runtime<R>,
+  context: Context.Context<R>,
   transform: (chunk: string) => A,
   highWaterMark: number,
 ): ReadableStream<A> {
-  const driver = makePullDriver(stream, runtime);
+  const driver = makePullDriver(stream, context);
   return new ReadableStream<A>(
     {
       async pull(controller) {
@@ -56,10 +56,10 @@ export const toReadableStream: {
   ): ReadableStream<string>;
   <E, R>(
     stream: Stream.Stream<string, E, R>,
-    options: ReadableStreamOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: ReadableStreamOptions<R> & { readonly context: Context.Context<R> },
   ): ReadableStream<string>;
   <R>(
-    options: ReadableStreamOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: ReadableStreamOptions<R> & { readonly context: Context.Context<R> },
   ): <E>(stream: Stream.Stream<string, E, R>) => ReadableStream<string>;
   (
     options?: ReadableStreamOptions<never>,
@@ -70,8 +70,8 @@ export const toReadableStream: {
     stream: Stream.Stream<string, E, R>,
     options?: ReadableStreamOptions<never> | ReadableStreamOptions<R>,
   ): ReadableStream<string> => {
-    const runtime = (options?.runtime ?? Runtime.defaultRuntime) as Runtime.Runtime<R>;
-    return createWebStream(stream, runtime, (chunk) => chunk, options?.highWaterMark ?? 0);
+    const context = (options?.context ?? Context.empty()) as Context.Context<R>;
+    return createWebStream(stream, context, (chunk) => chunk, options?.highWaterMark ?? 0);
   },
 );
 
@@ -86,10 +86,10 @@ export const toByteReadableStream: {
   ): ReadableStream<Uint8Array>;
   <E, R>(
     stream: Stream.Stream<string, E, R>,
-    options: ReadableStreamOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: ReadableStreamOptions<R> & { readonly context: Context.Context<R> },
   ): ReadableStream<Uint8Array>;
   <R>(
-    options: ReadableStreamOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: ReadableStreamOptions<R> & { readonly context: Context.Context<R> },
   ): <E>(stream: Stream.Stream<string, E, R>) => ReadableStream<Uint8Array>;
   (
     options?: ReadableStreamOptions<never>,
@@ -100,10 +100,10 @@ export const toByteReadableStream: {
     stream: Stream.Stream<string, E, R>,
     options?: ReadableStreamOptions<never> | ReadableStreamOptions<R>,
   ): ReadableStream<Uint8Array> => {
-    const runtime = (options?.runtime ?? Runtime.defaultRuntime) as Runtime.Runtime<R>;
+    const context = (options?.context ?? Context.empty()) as Context.Context<R>;
     return createWebStream(
       stream,
-      runtime,
+      context,
       (chunk) => textEncoder.encode(chunk),
       options?.highWaterMark ?? 0,
     );
@@ -111,7 +111,7 @@ export const toByteReadableStream: {
 );
 
 /**
- * Capture the current Effect `Runtime<R>` and return a pull-driven Web `ReadableStream<string>`.
+ * Capture the current Effect `Context<R>` and return a pull-driven Web `ReadableStream<string>`.
  */
 export const toReadableStreamEffect: {
   <E, R>(
@@ -129,13 +129,13 @@ export const toReadableStreamEffect: {
     stream: Stream.Stream<string, E, R>,
     options?: { readonly highWaterMark?: number },
   ): Effect.Effect<ReadableStream<string>, never, R> =>
-    Effect.map(Effect.runtime<R>(), (runtime) =>
-      createWebStream(stream, runtime, (chunk) => chunk, options?.highWaterMark ?? 0),
+    Effect.map(Effect.context<R>(), (context) =>
+      createWebStream(stream, context, (chunk) => chunk, options?.highWaterMark ?? 0),
     ),
 );
 
 /**
- * Capture the current Effect `Runtime<R>` and return a pull-driven UTF-8 Web `ReadableStream<Uint8Array>`.
+ * Capture the current Effect `Context<R>` and return a pull-driven UTF-8 Web `ReadableStream<Uint8Array>`.
  */
 export const toByteReadableStreamEffect: {
   <E, R>(
@@ -153,10 +153,10 @@ export const toByteReadableStreamEffect: {
     stream: Stream.Stream<string, E, R>,
     options?: { readonly highWaterMark?: number },
   ): Effect.Effect<ReadableStream<Uint8Array>, never, R> =>
-    Effect.map(Effect.runtime<R>(), (runtime) =>
+    Effect.map(Effect.context<R>(), (context) =>
       createWebStream(
         stream,
-        runtime,
+        context,
         (chunk) => textEncoder.encode(chunk),
         options?.highWaterMark ?? 0,
       ),

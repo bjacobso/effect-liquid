@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Either, Fiber, Layer, Ref, Stream } from "effect";
+import { Context, Data, Effect, Result, Fiber, Layer, Ref, Stream } from "effect";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
 import * as Filter from "../src/Filter.js";
@@ -83,7 +83,7 @@ describe("syntax and rendering", () => {
     "{{ x | upcase junk }}",
     "{% if x %}{% else %}{% else %}{% endif %}",
   ])("rejects malformed/unsupported syntax %s", async (s) =>
-    expect(Either.isLeft(await Effect.runPromise(Effect.either(Liquid.parse(s))))).toBe(true),
+    expect(Result.isFailure(await Effect.runPromise(Effect.result(Liquid.parse(s))))).toBe(true),
   );
   it("reports UTF-16 source locations", async () => {
     const d = await Effect.runPromise(Liquid.parse(make("😀\r\n{{ user.name }}", "a")));
@@ -120,8 +120,8 @@ describe("syntax and rendering", () => {
       run('{% render "p" %}', {}, { maxDepth: 2 }, { p: '{% render "p" %}' }),
     ).rejects.toThrow("recursion");
     expect(
-      Either.isLeft(
-        await Effect.runPromise(Effect.either(Liquid.parse("1234", { maxSourceLength: 3 }))),
+      Result.isFailure(
+        await Effect.runPromise(Effect.result(Liquid.parse("1234", { maxSourceLength: 3 }))),
       ),
     ).toBe(true);
   });
@@ -205,7 +205,7 @@ describe("checking", () => {
   });
 });
 describe("Effect extensions and streams", () => {
-  class Prefix extends Context.Tag("test/Prefix")<Prefix, string>() {}
+  class Prefix extends Context.Service<Prefix, string>()("test/Prefix") {}
   class Failure extends Data.TaggedError("Failure")<Record<never, never>> {}
   const registry = Filter.add(Builtins.registry, "prefix", {
     run: (value) => Effect.map(Prefix, (p) => p + value),
@@ -215,8 +215,8 @@ describe("Effect extensions and streams", () => {
       const d = yield* Liquid.parse('{{ "world" | prefix }}');
       return yield* Liquid.render(d, {}, registry);
     }).pipe(Effect.provide(Liquid.layer));
-    expectTypeOf<Effect.Effect.Context<typeof program>>().toEqualTypeOf<Prefix>();
-    const typed: Effect.Effect<string, Effect.Effect.Error<typeof program>, Prefix> = program;
+    expectTypeOf<Effect.Services<typeof program>>().toEqualTypeOf<Prefix>();
+    const typed: Effect.Effect<string, Effect.Error<typeof program>, Prefix> = program;
     expect(await Effect.runPromise(typed.pipe(Effect.provideService(Prefix, "hello ")))).toBe(
       "hello world",
     );
@@ -225,11 +225,13 @@ describe("Effect extensions and streams", () => {
     const reg = Filter.add(Builtins.registry, "fail", { run: () => Effect.fail(new Failure()) });
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        return yield* Effect.either(Liquid.render(yield* Liquid.parse("{{ 1 | fail }}"), {}, reg));
+        return yield* Effect.result(Liquid.render(yield* Liquid.parse("{{ 1 | fail }}"), {}, reg));
       }).pipe(Effect.provide(Liquid.layer)),
     );
     expect(
-      Either.isLeft(result) && result.left._tag === "FilterFailure" && result.left.cause._tag,
+      Result.isFailure(result) &&
+        result.failure._tag === "FilterFailure" &&
+        result.failure.cause._tag,
     ).toBe("Failure");
   });
   it("pulls in order and stops before later effects", async () => {
@@ -252,7 +254,7 @@ describe("Effect extensions and streams", () => {
           run: () => Effect.never.pipe(Effect.ensuring(Ref.set(released, true))),
         });
         const d = yield* Liquid.parse("{{ 0 | wait }}");
-        const fiber = yield* Effect.fork(Liquid.render(d, {}, reg));
+        const fiber = yield* Effect.forkChild(Liquid.render(d, {}, reg));
         yield* Effect.sleep("20 millis");
         yield* Fiber.interrupt(fiber);
         return yield* Ref.get(released);

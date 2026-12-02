@@ -1,4 +1,4 @@
-import { Chunk, type Clock, Context, Effect, Layer, Option, Stream } from "effect";
+import { Cause, Clock, Context, Effect, Layer, Option, Stream } from "effect";
 import type { Document, Expression, Node } from "./Ast.js";
 import { registry as builtins } from "./Builtins.js";
 import { DEFAULT_DATE_FORMAT } from "./DateFilters.js";
@@ -84,10 +84,9 @@ export const defaults: Config = {
   globals: {},
 };
 
-export class RenderConfig extends Context.Tag("effect-liquid/RenderConfig")<
-  RenderConfig,
-  Config
->() {}
+export class RenderConfig extends Context.Service<RenderConfig, Config>()(
+  "effect-liquid/RenderConfig",
+) {}
 
 export const layer = (config: Partial<Config> = {}) =>
   Layer.succeed(RenderConfig, { ...defaults, ...config });
@@ -192,7 +191,7 @@ function* tick(state: State, at: Span): Evaluation<void, never, never> {
         }),
       ),
     );
-  if (state.deadline !== undefined && state.clock.unsafeCurrentTimeMillis() > state.deadline)
+  if (state.deadline !== undefined && state.clock.currentTimeMillisUnsafe() > state.deadline)
     yield* perform(
       Effect.fail(
         new RenderError({
@@ -202,7 +201,7 @@ function* tick(state: State, at: Span): Evaluation<void, never, never> {
         }),
       ),
     );
-  if (state.steps % 256 === 0) yield* perform(Effect.yieldNow());
+  if (state.steps % 256 === 0) yield* perform(Effect.yieldNow);
 }
 
 function* allocate(state: State, units: number, at: Span): Evaluation<void, never, never> {
@@ -905,7 +904,7 @@ function* nodes<EF, RF, ET, RT>(
               ),
             );
           // Empty bodies still need an interruption boundary during large loops.
-          if (state.iterations % 256 === 0) yield* perform(Effect.yieldNow());
+          if (state.iterations % 256 === 0) yield* perform(Effect.yieldNow);
           state.scopes.push({
             [node.name]: values[index]!,
             [node._tag === "TableRow" ? "tablerowloop" : "forloop"]: {
@@ -1077,7 +1076,7 @@ function* nodes<EF, RF, ET, RT>(
                     }),
                   ),
                 );
-              if (state.iterations % 256 === 0) yield* perform(Effect.yieldNow());
+              if (state.iterations % 256 === 0) yield* perform(Effect.yieldNow);
               // For render, the pinned oracle binds an omitted for-alias to the literal key "undefined".
               args[node.for.alias ?? (node.mode === "include" ? name : "undefined")] =
                 items[index]!;
@@ -1323,7 +1322,7 @@ function initialize(document: Document, context: unknown) {
           span: at,
         }),
       );
-    const clock = yield* Effect.clock;
+    const clock = yield* Clock.Clock;
     const cache = Option.getOrUndefined(yield* Effect.serviceOption(TemplateCacheService));
     const state: State = {
       scopes: [
@@ -1343,7 +1342,7 @@ function initialize(document: Document, context: unknown) {
       clock,
       deadline:
         config.maxRenderMs !== undefined
-          ? clock.unsafeCurrentTimeMillis() + config.maxRenderMs
+          ? clock.currentTimeMillisUnsafe() + config.maxRenderMs
           : undefined,
       cache,
       control: undefined,
@@ -1391,7 +1390,7 @@ export function renderStream<EF = never, RF = never, ET = never, RT = never>(
   registry: Registry<EF | BuiltinFilterError, RF> = builtins,
   tags: TagRegistry<ET, RT> = emptyTags as TagRegistry<ET, RT>,
 ): Stream.Stream<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader> {
-  return Stream.unwrapScoped(
+  return Stream.unwrap(
     Effect.gen(function* () {
       const state = yield* initialize(document, context);
       const iterator = nodes(document.body, state, registry, tags);
@@ -1413,27 +1412,28 @@ export function renderStream<EF = never, RF = never, ET = never, RT = never>(
           const next = pending ?? iterator.next();
           pending = undefined;
           if (next.done) {
-            if (chunks.length) return Chunk.fromIterable(chunks);
-            return yield* Effect.fail(Option.none<Failure<EF, ET>>());
+            if (chunks.length) return chunks as [string, ...string[]];
+            return yield* Effect.fail(Cause.Done());
           }
           if (typeof next.value === "string") {
             chunks.push(next.value);
             characters += next.value.length;
             // Bound both tiny outputs and large pure runs. No producer fiber or queue.
-            if (chunks.length >= 128 || characters >= 16_384) return Chunk.fromIterable(chunks);
+            if (chunks.length >= 128 || characters >= 16_384)
+              return chunks as [string, ...string[]];
           } else {
             // Emit prior output before executing effects (including failures), so
             // taking a prefix never starts a later filter or template load.
             if (chunks.length) {
               pending = next;
-              return Chunk.fromIterable(chunks);
+              return chunks as [string, ...string[]];
             }
-            const value = yield* next.value.pipe(Effect.mapError(Option.some));
+            const value = yield* next.value;
             pending = iterator.next(value);
           }
         }
       });
-      return Stream.repeatEffectChunkOption(pull);
+      return Stream.fromPull(Effect.succeed(pull));
     }),
   ).pipe(
     Stream.withSpan("liquid.renderStream", {

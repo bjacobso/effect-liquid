@@ -1,4 +1,4 @@
-import { Context, Data, Effect, pipe, type Runtime, Stream } from "effect";
+import { Context, Data, Effect, pipe, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import * as Builtins from "../src/Builtins.js";
 import * as Filter from "../src/Filter.js";
@@ -9,8 +9,8 @@ import * as StreamAdapter from "../src/StreamAdapter.js";
 import * as Tag from "../src/Tag.js";
 import * as Type from "../src/Type.js";
 
-class PrefixService extends Context.Tag("test/PrefixService")<PrefixService, string>() {}
-class SuffixService extends Context.Tag("test/SuffixService")<SuffixService, string>() {}
+class PrefixService extends Context.Service<PrefixService, string>()("test/PrefixService") {}
+class SuffixService extends Context.Service<SuffixService, string>()("test/SuffixService") {}
 class CustomFilterError extends Data.TaggedError("CustomFilterError")<{
   readonly reason: string;
 }> {}
@@ -163,13 +163,13 @@ describe("StreamAdapter & node Function.dual combinators and shared PullDriver",
     );
     expect(await readAllWebBytes(effByteStream)).toBe("bytes:ok");
 
-    // Data-last with explicit Runtime
-    const customRuntime = await Effect.runPromise(
-      Effect.runtime<PrefixService>().pipe(Effect.provideService(PrefixService, "rt")),
+    // Data-last with explicit Context
+    const customContext = await Effect.runPromise(
+      Effect.context<PrefixService>().pipe(Effect.provideService(PrefixService, "rt")),
     );
     expect(
       await readAllWebStrings(
-        serviceStream.pipe(StreamAdapter.toReadableStream({ runtime: customRuntime })),
+        serviceStream.pipe(StreamAdapter.toReadableStream({ context: customContext })),
       ),
     ).toEqual(["rt:ok"]);
   });
@@ -209,11 +209,11 @@ describe("StreamAdapter & node Function.dual combinators and shared PullDriver",
     }
     expect(text).toBe("svc:node");
 
-    // Data-last with explicit Runtime
-    const customRuntime: Runtime.Runtime<PrefixService> = await Effect.runPromise(
-      Effect.runtime<PrefixService>().pipe(Effect.provideService(PrefixService, "rt")),
+    // Data-last with explicit Context
+    const customContext: Context.Context<PrefixService> = await Effect.runPromise(
+      Effect.context<PrefixService>().pipe(Effect.provideService(PrefixService, "rt")),
     );
-    const rtReadable = serviceStream.pipe(toNodeReadable({ runtime: customRuntime }));
+    const rtReadable = serviceStream.pipe(toNodeReadable({ context: customContext }));
     let rtText = "";
     for await (const chunk of rtReadable) {
       rtText += chunk;

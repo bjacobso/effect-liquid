@@ -138,10 +138,20 @@ it("shares allocation accounting through partials and resets it on stream replay
     ),
   ).rejects.toThrow("Memory allocation limit exceeded");
   const stream = Liquid.renderStream(doc, {}).pipe(
-    Stream.provideLayer(Layer.merge(Render.layer({ memoryLimit: 1000 }), templates)),
+    Stream.provide(Layer.merge(Render.layer({ memoryLimit: 1000 }), templates)),
   );
   for (let i = 0; i < 2; i++)
-    expect((await Effect.runPromise(Stream.runFold(stream, "", (a, b) => a + b))).length).toBe(100);
+    expect(
+      (
+        await Effect.runPromise(
+          Stream.runFold(
+            stream,
+            () => "",
+            (a, b) => a + b,
+          ),
+        )
+      ).length,
+    ).toBe(100);
 });
 it("rejects invalid finite-limit/date options with typed failures", async () => {
   for (const config of [

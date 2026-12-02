@@ -254,7 +254,7 @@ export const checkProject = <E = never, R = never>(
       ancestors: readonly string[],
     ): Effect.Effect<Map<string, T.Type>, LoadError | ParseError, TemplateLoader> =>
       Effect.gen(function* () {
-        yield* Effect.yieldNow();
+        yield* Effect.yieldNow;
         const processNodes = (
           nodes: readonly Node[],
           initialContext: T.Type,

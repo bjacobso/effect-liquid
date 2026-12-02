@@ -35,10 +35,12 @@ it("projects decoded schema output and validates input explicitly", async () => 
 it("does not execute schema refinement or transformation handlers when projecting", async () => {
   let calls = 0;
   const schema = Schema.String.pipe(
-    Schema.filter(() => {
-      calls++;
-      return true;
-    }),
+    Schema.check(
+      Schema.makeFilter(() => {
+        calls++;
+        return true;
+      }),
+    ),
   );
   await Effect.runPromise(fromSchema(schema));
   expect(calls).toBe(0);

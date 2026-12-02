@@ -24,9 +24,16 @@ describe("counter and cycle compatibility", () => {
   it("resets state between renders and stream subscriptions", async () => {
     const doc = await Effect.runPromise(Liquid.parse('{% increment n %}{% cycle "a", "b" %}'));
     const stream = Liquid.renderStream(doc).pipe(
-      Stream.provideLayer(Layer.merge(Render.layer(), Loader.memory({}))),
+      Stream.provide(Layer.merge(Render.layer(), Loader.memory({}))),
     );
-    const consume = () => Effect.runPromise(Stream.runFold(stream, "", (a, b) => a + b));
+    const consume = () =>
+      Effect.runPromise(
+        Stream.runFold(
+          stream,
+          () => "",
+          (a, b) => a + b,
+        ),
+      );
     expect(await Promise.all([consume(), consume()])).toEqual(["0a", "0a"]);
   });
   it("isolates render registers and shares include registers", async () => {

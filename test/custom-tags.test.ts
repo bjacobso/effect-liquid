@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Either, Fiber, Layer, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Result, Fiber, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import type { CustomTagNode } from "../src/Ast.js";
 import * as Binding from "../src/Binding.js";
@@ -22,15 +22,15 @@ class FilterBoomError extends Data.TaggedError("FilterBoomError")<{
   readonly detail: string;
 }> {}
 
-class Translator extends Context.Tag("test/Translator")<
+class Translator extends Context.Service<
   Translator,
   { readonly translate: (key: string) => Effect.Effect<string> }
->() {}
+>()("test/Translator") {}
 
-class FeatureFlags extends Context.Tag("test/FeatureFlags")<
+class FeatureFlags extends Context.Service<
   FeatureFlags,
   { readonly isEnabled: (flag: string) => Effect.Effect<boolean> }
->() {}
+>()("test/FeatureFlags") {}
 
 describe("custom tags", () => {
   describe("registry operations", () => {
@@ -88,30 +88,30 @@ describe("custom tags", () => {
       expect(blockNode.body).toHaveLength(2);
 
       // Unregistered tags must still fail as syntax errors
-      const unknownNoTags = await Effect.runPromise(Effect.either(Liquid.parse("{% badge %}")));
-      expect(Either.isLeft(unknownNoTags)).toBe(true);
-      if (Either.isLeft(unknownNoTags)) {
-        expect(unknownNoTags.left._tag).toBe("ParseError");
-        expect(unknownNoTags.left.message).toContain("Unsupported tag 'badge'");
+      const unknownNoTags = await Effect.runPromise(Effect.result(Liquid.parse("{% badge %}")));
+      expect(Result.isFailure(unknownNoTags)).toBe(true);
+      if (Result.isFailure(unknownNoTags)) {
+        expect(unknownNoTags.failure._tag).toBe("ParseError");
+        expect(unknownNoTags.failure.message).toContain("Unsupported tag 'badge'");
       }
 
       const unknownWithRegistry = await Effect.runPromise(
-        Effect.either(Liquid.parse("{% mystery %}", { tags })),
+        Effect.result(Liquid.parse("{% mystery %}", { tags })),
       );
-      expect(Either.isLeft(unknownWithRegistry)).toBe(true);
-      if (Either.isLeft(unknownWithRegistry)) {
-        expect(unknownWithRegistry.left._tag).toBe("ParseError");
-        expect(unknownWithRegistry.left.message).toContain("Unsupported tag 'mystery'");
+      expect(Result.isFailure(unknownWithRegistry)).toBe(true);
+      if (Result.isFailure(unknownWithRegistry)) {
+        expect(unknownWithRegistry.failure._tag).toBe("ParseError");
+        expect(unknownWithRegistry.failure.message).toContain("Unsupported tag 'mystery'");
       }
 
       // Unclosed custom block tag fails with ParseError
       const unclosed = await Effect.runPromise(
-        Effect.either(Liquid.parse("{% card %}hello", { tags })),
+        Effect.result(Liquid.parse("{% card %}hello", { tags })),
       );
-      expect(Either.isLeft(unclosed)).toBe(true);
-      if (Either.isLeft(unclosed)) {
-        expect(unclosed.left._tag).toBe("ParseError");
-        expect(unclosed.left.message).toContain("Expected endcard");
+      expect(Result.isFailure(unclosed)).toBe(true);
+      if (Result.isFailure(unclosed)) {
+        expect(unclosed.failure._tag).toBe("ParseError");
+        expect(unclosed.failure.message).toContain("Expected endcard");
       }
     });
   });
@@ -213,18 +213,18 @@ describe("custom tags", () => {
         Tag.inline({ run: () => Effect.succeed("ok") }),
       );
       const result = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% only_at_parse %}", { tags });
             return yield* Liquid.render(doc, {});
           }).pipe(Effect.provide(Liquid.layer)),
         ),
       );
-      expect(Either.isLeft(result)).toBe(true);
-      if (Either.isLeft(result)) {
-        expect(result.left._tag).toBe("RenderError");
-        if (result.left._tag === "RenderError") {
-          expect(result.left.code).toBe("UnknownTag");
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure._tag).toBe("RenderError");
+        if (result.failure._tag === "RenderError") {
+          expect(result.failure.code).toBe("UnknownTag");
         }
       }
     });
@@ -264,7 +264,7 @@ describe("custom tags", () => {
       });
 
       // Compile-time verification of typed error channel propagation
-      type RenderErr = Effect.Effect.Error<typeof renderEffect>;
+      type RenderErr = Effect.Error<typeof renderEffect>;
       type TagCause = Extract<RenderErr, { readonly _tag: "TagFailure" }>["cause"];
       type FilterCause = Extract<RenderErr, { readonly _tag: "FilterFailure" }>["cause"];
       const _checkTagError: TagCause = new GreetingError({ reason: "check" });
@@ -275,20 +275,20 @@ describe("custom tags", () => {
       expect(_checkFilterError._tag).toBe("FilterBoomError");
 
       const result = await Effect.runPromise(
-        Effect.either(renderEffect.pipe(Effect.provide(Liquid.layer))),
+        Effect.result(renderEffect.pipe(Effect.provide(Liquid.layer))),
       );
-      expect(Either.isLeft(result)).toBe(true);
-      if (Either.isLeft(result)) {
-        expect(result.left._tag).toBe("TagFailure");
-        if (result.left._tag === "TagFailure") {
-          expect(result.left.name).toBe("checked_greet");
-          expect(result.left.cause).toEqual(new GreetingError({ reason: "empty name" }));
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure._tag).toBe("TagFailure");
+        if (result.failure._tag === "TagFailure") {
+          expect(result.failure.name).toBe("checked_greet");
+          expect(result.failure.cause).toEqual(new GreetingError({ reason: "empty name" }));
         }
       }
 
       // Block tag error
       const blockResult = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% require_admin %}secret{% endrequire_admin %}", {
               tags,
@@ -297,10 +297,10 @@ describe("custom tags", () => {
           }).pipe(Effect.provide(Liquid.layer)),
         ),
       );
-      expect(Either.isLeft(blockResult)).toBe(true);
-      if (Either.isLeft(blockResult) && blockResult.left._tag === "TagFailure") {
-        expect(blockResult.left.name).toBe("require_admin");
-        expect(blockResult.left.cause).toEqual(new PermissionError({ role: "viewer" }));
+      expect(Result.isFailure(blockResult)).toBe(true);
+      if (Result.isFailure(blockResult) && blockResult.failure._tag === "TagFailure") {
+        expect(blockResult.failure.name).toBe("require_admin");
+        expect(blockResult.failure.cause).toEqual(new PermissionError({ role: "viewer" }));
       }
     });
 
@@ -340,7 +340,7 @@ describe("custom tags", () => {
       });
 
       // Compile-time check: program requires Translator and FeatureFlags in R
-      type RequiredServices = Effect.Effect.Context<typeof program>;
+      type RequiredServices = Effect.Services<typeof program>;
       const _requiresTranslator: Translator extends RequiredServices ? true : false = true;
       const _requiresFlags: FeatureFlags extends RequiredServices ? true : false = true;
       expect(_requiresTranslator).toBe(true);
@@ -404,35 +404,35 @@ describe("custom tags", () => {
       );
 
       const inlineFail = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% big %}", { tags });
             return yield* Liquid.render(doc, {}, undefined, tags);
           }).pipe(Effect.provide(limitedLayer)),
         ),
       );
-      expect(Either.isLeft(inlineFail)).toBe(true);
-      if (Either.isLeft(inlineFail)) {
-        expect(inlineFail.left._tag).toBe("RenderError");
-        if (inlineFail.left._tag === "RenderError") {
-          expect(inlineFail.left.code).toBe("ResourceLimitExceeded");
+      expect(Result.isFailure(inlineFail)).toBe(true);
+      if (Result.isFailure(inlineFail)) {
+        expect(inlineFail.failure._tag).toBe("RenderError");
+        if (inlineFail.failure._tag === "RenderError") {
+          expect(inlineFail.failure.code).toBe("ResourceLimitExceeded");
         }
       }
 
       // Inner body exceeding maxOutputBytes propagates as exact RenderError (not wrapped in TagFailure)
       const blockFail = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.gen(function* () {
             const doc = yield* Liquid.parse("{% wrap %}{% big %}{% endwrap %}", { tags });
             return yield* Liquid.render(doc, {}, undefined, tags);
           }).pipe(Effect.provide(limitedLayer)),
         ),
       );
-      expect(Either.isLeft(blockFail)).toBe(true);
-      if (Either.isLeft(blockFail)) {
-        expect(blockFail.left._tag).toBe("RenderError");
-        if (blockFail.left._tag === "RenderError") {
-          expect(blockFail.left.code).toBe("ResourceLimitExceeded");
+      expect(Result.isFailure(blockFail)).toBe(true);
+      if (Result.isFailure(blockFail)) {
+        expect(blockFail.failure._tag).toBe("RenderError");
+        if (blockFail.failure._tag === "RenderError") {
+          expect(blockFail.failure.code).toBe("ResourceLimitExceeded");
         }
       }
     });
@@ -660,7 +660,7 @@ describe("custom tags", () => {
 
       const result = await Effect.runPromise(
         Effect.gen(function* () {
-          const fiber = yield* Effect.fork(
+          const fiber = yield* Effect.forkChild(
             Liquid.render(doc, {}, undefined, tags).pipe(Effect.provide(Liquid.layer)),
           );
           yield* Deferred.await(started);
@@ -698,10 +698,10 @@ describe("custom tags", () => {
       expect(ok).toBe("123456");
 
       const failure = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Stream.runCollect(
             Liquid.renderStream(doc, { body: "1234567" }, undefined, tags).pipe(
-              Stream.provideLayer(
+              Stream.provide(
                 Layer.merge(
                   TemplateLoader.memory(),
                   Render.layer({ maxCaptureBytes: 6, maxOutputBytes: 100 }),
@@ -711,10 +711,10 @@ describe("custom tags", () => {
           ),
         ),
       );
-      expect(Either.isLeft(failure)).toBe(true);
-      if (Either.isLeft(failure)) {
-        expect(failure.left._tag).toBe("RenderError");
-        expect((failure.left as { code?: string }).code).toBe("ResourceLimitExceeded");
+      expect(Result.isFailure(failure)).toBe(true);
+      if (Result.isFailure(failure)) {
+        expect(failure.failure._tag).toBe("RenderError");
+        expect((failure.failure as { code?: string }).code).toBe("ResourceLimitExceeded");
       }
     });
   });

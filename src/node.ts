@@ -1,12 +1,11 @@
 import { Readable } from "node:stream";
-import { FileSystem, Path } from "@effect/platform";
-import { Effect, Function as Fn, Layer, Runtime, type Stream } from "effect";
+import { Context, Effect, FileSystem, Function as Fn, Layer, Path, type Stream } from "effect";
 import { LoadError } from "./Diagnostic.js";
 import { isStream, makePullDriver } from "./PullDriver.js";
 import { TemplateLoader } from "./TemplateLoader.js";
 
 export interface NodeReadableOptions<R = never> {
-  readonly runtime?: Runtime.Runtime<R>;
+  readonly context?: Context.Context<R>;
   /**
    * Output encoding for the Node `Readable` stream. Defaults to `"utf8"`.
    * Pass `null` to receive raw UTF-8 `Buffer` chunks.
@@ -20,10 +19,10 @@ export interface NodeReadableOptions<R = never> {
 
 function createNodeReadable<E, R>(
   stream: Stream.Stream<string, E, R>,
-  runtime: Runtime.Runtime<R>,
+  context: Context.Context<R>,
   options?: { readonly encoding?: BufferEncoding | null; readonly highWaterMark?: number },
 ): Readable {
-  const driver = makePullDriver(stream, runtime);
+  const driver = makePullDriver(stream, context);
   let reading = false;
   let destroyed = false;
 
@@ -73,10 +72,10 @@ export const toNodeReadable: {
   <E>(stream: Stream.Stream<string, E, never>, options?: NodeReadableOptions<never>): Readable;
   <E, R>(
     stream: Stream.Stream<string, E, R>,
-    options: NodeReadableOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: NodeReadableOptions<R> & { readonly context: Context.Context<R> },
   ): Readable;
   <R>(
-    options: NodeReadableOptions<R> & { readonly runtime: Runtime.Runtime<R> },
+    options: NodeReadableOptions<R> & { readonly context: Context.Context<R> },
   ): <E>(stream: Stream.Stream<string, E, R>) => Readable;
   (options?: NodeReadableOptions<never>): <E>(stream: Stream.Stream<string, E, never>) => Readable;
 } = /*#__PURE__*/ Fn.dual(
@@ -85,13 +84,13 @@ export const toNodeReadable: {
     stream: Stream.Stream<string, E, R>,
     options?: NodeReadableOptions<never> | NodeReadableOptions<R>,
   ): Readable => {
-    const runtime = (options?.runtime ?? Runtime.defaultRuntime) as Runtime.Runtime<R>;
-    return createNodeReadable(stream, runtime, options);
+    const context = (options?.context ?? Context.empty()) as Context.Context<R>;
+    return createNodeReadable(stream, context, options);
   },
 );
 
 /**
- * Capture the current Effect `Runtime<R>` and return a pull-driven Node `Readable` stream.
+ * Capture the current Effect `Context<R>` and return a pull-driven Node `Readable` stream.
  */
 export const toNodeReadableEffect: {
   <E, R>(
@@ -108,7 +107,7 @@ export const toNodeReadableEffect: {
     stream: Stream.Stream<string, E, R>,
     options?: { readonly encoding?: BufferEncoding | null; readonly highWaterMark?: number },
   ): Effect.Effect<Readable, never, R> =>
-    Effect.map(Effect.runtime<R>(), (runtime) => createNodeReadable(stream, runtime, options)),
+    Effect.map(Effect.context<R>(), (context) => createNodeReadable(stream, context, options)),
 );
 
 /** Requires platform FileSystem and Path layers; no Node imports enter the core. */

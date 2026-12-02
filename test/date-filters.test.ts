@@ -1,4 +1,4 @@
-import { Effect, Either, Layer } from "effect";
+import { Effect, Result, Layer } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { describe, expect, it } from "vitest";
 import * as DateFilters from "../src/DateFilters.js";
@@ -47,16 +47,16 @@ describe("date filters", () => {
   });
   it("reports an invalid timezone as a located filter error", async () => {
     const result = await Effect.runPromise(
-      Effect.either(
+      Effect.result(
         Effect.flatMap(
           Liquid.parse('{{ "2021-01-01" | date: "%Y", "Invalid/Timezone" }}'),
           (document) => Liquid.render(document, {}),
         ).pipe(Effect.provide(Liquid.layer)),
       ),
     );
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result))
-      expect(result.left).toMatchObject({ _tag: "FilterFailure", name: "date" });
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result))
+      expect(result.failure).toMatchObject({ _tag: "FilterFailure", name: "date" });
   });
 
   describe("render date options", () => {
@@ -169,7 +169,7 @@ describe("date filters", () => {
 
     it("reports an invalid timezoneOffset option as a located filter error", async () => {
       const result = await Effect.runPromise(
-        Effect.either(
+        Effect.result(
           Effect.flatMap(Liquid.parse('{{ "2021-01-01Z" | date: "%Y" }}'), (document) =>
             Liquid.render(document, {}),
           ).pipe(
@@ -179,9 +179,9 @@ describe("date filters", () => {
           ),
         ),
       );
-      expect(Either.isLeft(result)).toBe(true);
-      if (Either.isLeft(result))
-        expect(result.left).toMatchObject({ _tag: "FilterFailure", name: "date" });
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result))
+        expect(result.failure).toMatchObject({ _tag: "FilterFailure", name: "date" });
     });
   });
 

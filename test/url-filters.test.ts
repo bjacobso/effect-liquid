@@ -1,4 +1,4 @@
-import { Effect, Either, Stream } from "effect";
+import { Effect, Result, Stream } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { expect, expectTypeOf, it } from "vitest";
 import type { BuiltinFilterError } from "../src/Diagnostic.js";
@@ -27,17 +27,19 @@ it.each(["%", "%GG", "%C3%28"])(
   async (value) => {
     const source = "prefix {{ value | url_decode }}";
     const program = render(source, { value });
-    type Failure = Effect.Effect.Error<typeof program>;
+    type Failure = Effect.Error<typeof program>;
     expectTypeOf<
       Extract<Failure, { readonly _tag: "FilterFailure" }>["cause"]
     >().toEqualTypeOf<BuiltinFilterError>();
-    const result = await Effect.runPromise(Effect.either(program));
-    expect(Either.isLeft(result)).toBe(true);
-    if (Either.isLeft(result) && result.left._tag === "FilterFailure") {
-      expect(result.left.name).toBe("url_decode");
-      expect(result.left.cause._tag).toBe("BuiltinFilterError");
-      expect(result.left.cause.message).toContain("URI");
-      expect(source.slice(result.left.span.start, result.left.span.end)).toContain("url_decode");
+    const result = await Effect.runPromise(Effect.result(program));
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result) && result.failure._tag === "FilterFailure") {
+      expect(result.failure.name).toBe("url_decode");
+      expect(result.failure.cause._tag).toBe("BuiltinFilterError");
+      expect(result.failure.cause.message).toContain("URI");
+      expect(source.slice(result.failure.span.start, result.failure.span.end)).toContain(
+        "url_decode",
+      );
     } else throw new Error("Expected a filter failure");
   },
 );
@@ -45,9 +47,9 @@ it.each(["url_encode", "cgi_escape", "uri_escape"])(
   "handles malformed UTF-16 in %s without a defect",
   async (filter) => {
     const result = await Effect.runPromise(
-      Effect.either(render(`{{ value | ${filter} }}`, { value: "\ud800" })),
+      Effect.result(render(`{{ value | ${filter} }}`, { value: "\ud800" })),
     );
-    expect(Either.isLeft(result) && result.left._tag).toBe("FilterFailure");
+    expect(Result.isFailure(result) && result.failure._tag).toBe("FilterFailure");
   },
 );
 it.each(["default", "raw", "pretty", "ascii", "latin", "none", "unknown"])(
@@ -66,13 +68,13 @@ it("has no shared slugification state and strips only the pinned boundary hyphen
 it("retains typed errors through streaming after an emitted prefix", async () => {
   const doc = await Effect.runPromise(Liquid.parse("before{{ value | url_decode }}"));
   const result = await Effect.runPromise(
-    Effect.either(
+    Effect.result(
       Stream.runCollect(Liquid.renderStream(doc, { value: "%" })).pipe(
         Effect.provide(Liquid.layer),
       ),
     ),
   );
-  expect(Either.isLeft(result) && result.left._tag).toBe("FilterFailure");
+  expect(Result.isFailure(result) && result.failure._tag).toBe("FilterFailure");
 });
 it("provides checker metadata and extracts slug arguments", async () => {
   const doc = await Effect.runPromise(Liquid.parse("{{ title | slugify: mode | url_encode }}"));

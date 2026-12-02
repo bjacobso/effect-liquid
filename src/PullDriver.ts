@@ -1,18 +1,6 @@
-import {
-  Cause,
-  Chunk,
-  type Effect,
-  Exit,
-  Fiber,
-  FiberId,
-  Option,
-  Runtime,
-  Scope,
-  Stream,
-} from "effect";
+import { Cause, type Context, Effect, Exit, Fiber, Option, Pull, Scope, Stream } from "effect";
 
-export const isStream = (value: unknown): boolean =>
-  typeof value === "object" && value !== null && Stream.StreamTypeId in value;
+export const isStream = (value: unknown): boolean => Stream.isStream(value);
 
 export type PullStep =
   | { readonly _tag: "Chunk"; readonly value: string }
@@ -32,18 +20,18 @@ export interface PullDriver {
  */
 export function makePullDriver<E, R>(
   stream: Stream.Stream<string, E, R>,
-  runtime: Runtime.Runtime<R>,
+  context: Context.Context<R>,
 ): PullDriver {
-  let scope: Scope.CloseableScope | undefined;
-  let pullEffect: Effect.Effect<Chunk.Chunk<string>, Option.Option<E>, R> | undefined;
-  let activeFiber: Fiber.RuntimeFiber<unknown, unknown> | undefined;
+  let scope: Scope.Closeable | undefined;
+  let pullEffect: Pull.Pull<readonly [string, ...string[]], E> | undefined;
+  let activeFiber: Fiber.Fiber<unknown, unknown> | undefined;
   let pending: string[] = [];
   let pendingIndex = 0;
   let closed = false;
   let cancelled = false;
 
-  const run = Runtime.runPromise(runtime);
-  const fork = Runtime.runFork(runtime);
+  const run = Effect.runPromiseWith(context);
+  const fork = Effect.runForkWith(context);
 
   const closeScope = (exit: Exit.Exit<unknown, unknown>): Promise<void> => {
     const currentScope = scope;
@@ -57,22 +45,22 @@ export function makePullDriver<E, R>(
   };
 
   const ensurePull = async (): Promise<
-    Effect.Effect<Chunk.Chunk<string>, Option.Option<E>, R> | undefined
+    Pull.Pull<readonly [string, ...string[]], E> | undefined
   > => {
     if (cancelled || closed) return undefined;
     if (pullEffect) return pullEffect;
     const nextScope = await run(Scope.make());
     if (cancelled || closed) {
-      await run(Scope.close(nextScope, Exit.interrupt(FiberId.none))).catch(() => {});
+      await run(Scope.close(nextScope, Exit.interrupt())).catch(() => {});
       return undefined;
     }
     scope = nextScope;
-    const initFiber = fork(Stream.toPull(stream).pipe(Scope.extend(nextScope)));
+    const initFiber = fork(Stream.toPull(stream).pipe(Scope.provide(nextScope)));
     activeFiber = initFiber;
     const exit = await run(Fiber.await(initFiber));
     if (activeFiber === initFiber) activeFiber = undefined;
     if (cancelled || closed) {
-      await closeScope(Exit.interrupt(FiberId.none));
+      await closeScope(Exit.interrupt());
       return undefined;
     }
     if (Exit.isFailure(exit)) {
@@ -103,11 +91,11 @@ export function makePullDriver<E, R>(
           const exit = await run(Fiber.await(fiber));
           if (activeFiber === fiber) activeFiber = undefined;
           if (cancelled || closed) {
-            await closeScope(Exit.interrupt(FiberId.none));
+            await closeScope(Exit.interrupt());
             return { _tag: "Closed" };
           }
           if (Exit.isSuccess(exit)) {
-            const items = Chunk.toReadonlyArray(exit.value);
+            const items = exit.value;
             if (items.length === 0) continue;
             const first = items[0]!;
             if (items.length > 1) {
@@ -117,21 +105,18 @@ export function makePullDriver<E, R>(
             if (first.length === 0) continue;
             return { _tag: "Chunk", value: first };
           }
-          const failureOption = Cause.failureOption(exit.cause);
-          if (Option.isSome(failureOption)) {
-            const maybeErr = failureOption.value;
-            if (Option.isNone(maybeErr)) {
-              closed = true;
-              await closeScope(Exit.void);
-              return { _tag: "End" };
-            }
+          if (Pull.isDoneCause(exit.cause)) {
             closed = true;
-            await closeScope(exit);
-            return { _tag: "Error", error: maybeErr.value };
+            await closeScope(Exit.void);
+            return { _tag: "End" };
           }
+          const failureOption = Cause.findErrorOption(exit.cause);
           closed = true;
           await closeScope(exit);
-          return { _tag: "Error", error: Cause.squash(exit.cause) };
+          return {
+            _tag: "Error",
+            error: Option.isSome(failureOption) ? failureOption.value : Cause.squash(exit.cause),
+          };
         }
         return { _tag: "Closed" };
       } catch (error) {
@@ -153,7 +138,7 @@ export function makePullDriver<E, R>(
       if (fiber) {
         await run(Fiber.interrupt(fiber)).catch(() => {});
       }
-      await closeScope(Exit.interrupt(FiberId.none));
+      await closeScope(Exit.interrupt());
     },
   };
 }

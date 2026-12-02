@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { FileSystem, Path } from "@effect/platform";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { Data, Effect, Layer } from "effect";
+import { Data, Effect, FileSystem, Layer, Path } from "effect";
 import * as Liquid from "./Liquid.js";
 import { fileLoader } from "./node.js";
 import * as Render from "./Render.js";
@@ -132,7 +131,7 @@ const resolveDocumentId = Effect.fn("cli.resolveDocumentId")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* fs.realPath(name).pipe(
-    Effect.catchAll(() =>
+    Effect.catch(() =>
       Effect.try({
         try: () => path.resolve(name),
         catch: () =>
@@ -228,7 +227,7 @@ const runnable = main(process.argv.slice(2)).pipe(
     CliJsonError: writeJsonError,
     CliContractError: writeJsonError,
   }),
-  Effect.catchAll(writeJsonError),
+  Effect.catch(writeJsonError),
   Effect.provide(platformLayer),
 );
 

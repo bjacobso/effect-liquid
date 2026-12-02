@@ -1,4 +1,4 @@
-import { Effect, Either, Layer } from "effect";
+import { Effect, Result, Layer } from "effect";
 import { Liquid as Reference } from "liquidjs";
 import { describe, expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -26,7 +26,7 @@ const runEither = (
   parseOptions: Parameters<typeof Liquid.parse>[1] = {},
 ) =>
   Effect.runPromise(
-    Effect.either(
+    Effect.result(
       Effect.flatMap(Liquid.parse(source, parseOptions), (document) =>
         Liquid.render(document, context),
       ).pipe(Effect.provide(Layer.merge(Render.layer(renderConfig), Loader.memory(templates)))),
@@ -117,32 +117,32 @@ describe("comment-body lexical scanning", () => {
 
   it("rejects unclosed raw blocks and unclosed output delimiters inside comments", async () => {
     const rawUnclosed = await Effect.runPromise(
-      Effect.either(Liquid.parse("{% comment %}{% raw %}hello{% endcomment %}")),
+      Effect.result(Liquid.parse("{% comment %}{% raw %}hello{% endcomment %}")),
     );
-    expect(Either.isLeft(rawUnclosed)).toBe(true);
-    if (Either.isLeft(rawUnclosed)) {
-      expect(rawUnclosed.left._tag).toBe("ParseError");
-      expect(rawUnclosed.left.message).toBe("Unclosed raw");
+    expect(Result.isFailure(rawUnclosed)).toBe(true);
+    if (Result.isFailure(rawUnclosed)) {
+      expect(rawUnclosed.failure._tag).toBe("ParseError");
+      expect(rawUnclosed.failure.message).toBe("Unclosed raw");
     }
 
     const outputUnclosed = await Effect.runPromise(
-      Effect.either(
+      Effect.result(
         Liquid.parse("{% comment %}this is {{{ not }}} valid{{ liquid{% endcomment %}"),
       ),
     );
-    expect(Either.isLeft(outputUnclosed)).toBe(true);
-    if (Either.isLeft(outputUnclosed)) {
-      expect(outputUnclosed.left._tag).toBe("ParseError");
-      expect(outputUnclosed.left.message).toBe("Unclosed output");
+    expect(Result.isFailure(outputUnclosed)).toBe(true);
+    if (Result.isFailure(outputUnclosed)) {
+      expect(outputUnclosed.failure._tag).toBe("ParseError");
+      expect(outputUnclosed.failure.message).toBe("Unclosed output");
     }
   });
 
   it("still allows closed output delimiters inside comments and rejects invalid comment headers", async () => {
     expect(await run("{% comment %}this is {{{ valid }}} text{% endcomment %}")).toBe("");
     const bad = await Effect.runPromise(
-      Effect.either(Liquid.parse("{% comment foo %}hello{% endcomment %}")),
+      Effect.result(Liquid.parse("{% comment foo %}hello{% endcomment %}")),
     );
-    expect(Either.isLeft(bad)).toBe(true);
+    expect(Result.isFailure(bad)).toBe(true);
   });
 });
 
@@ -156,8 +156,8 @@ describe("resource limits and orderedFilterParameters", () => {
       { strictFilters: false },
       { maxSourceLength: 10 },
     );
-    expect(Either.isLeft(tooSmall)).toBe(true);
-    if (Either.isLeft(tooSmall)) expect(tooSmall.left._tag).toBe("ParseError");
+    expect(Result.isFailure(tooSmall)).toBe(true);
+    if (Result.isFailure(tooSmall)) expect(tooSmall.failure._tag).toBe("ParseError");
 
     expect(await run(source, {}, {}, { strictFilters: false }, { maxSourceLength: 90 })).toBe("");
   });
@@ -165,10 +165,10 @@ describe("resource limits and orderedFilterParameters", () => {
   it("enforces maxRenderMs (renderLimit)", async () => {
     const source = "{% for i in (1..1000) %}{{i}},{% endfor %}";
     const timedOut = await runEither(source, {}, {}, { maxRenderMs: 0.001 });
-    expect(Either.isLeft(timedOut)).toBe(true);
-    if (Either.isLeft(timedOut)) {
-      expect(timedOut.left._tag).toBe("RenderError");
-      expect(timedOut.left.message).toContain("limit exceeded");
+    expect(Result.isFailure(timedOut)).toBe(true);
+    if (Result.isFailure(timedOut)) {
+      expect(timedOut.failure._tag).toBe("RenderError");
+      expect(timedOut.failure.message).toContain("limit exceeded");
     }
 
     const ok = await run(source, {}, {}, { maxRenderMs: 20_000 });
@@ -184,18 +184,18 @@ describe("resource limits and orderedFilterParameters", () => {
     );
 
     const exceeded = await runEither(source, { array: ["a"], count: 100 }, {}, { maxMemory: 100 });
-    expect(Either.isLeft(exceeded)).toBe(true);
-    if (Either.isLeft(exceeded)) {
-      expect(exceeded.left._tag).toBe("RenderError");
-      expect(exceeded.left.message).toContain("Memory limit exceeded");
+    expect(Result.isFailure(exceeded)).toBe(true);
+    if (Result.isFailure(exceeded)) {
+      expect(exceeded.failure._tag).toBe("RenderError");
+      expect(exceeded.failure.message).toContain("Memory limit exceeded");
     }
   });
 
   it("rejects invalid maxRenderMs and maxMemory values", async () => {
     const badMs = await runEither("ok", {}, {}, { maxRenderMs: 0 });
-    expect(Either.isLeft(badMs)).toBe(true);
+    expect(Result.isFailure(badMs)).toBe(true);
     const badMem = await runEither("ok", {}, {}, { maxMemory: 0 });
-    expect(Either.isLeft(badMem)).toBe(true);
+    expect(Result.isFailure(badMem)).toBe(true);
   });
 
   it("supports orderedFilterParameters for for-loop modifiers", async () => {

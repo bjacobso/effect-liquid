@@ -110,7 +110,7 @@ export const lex = (
       }
     };
     while (i < text.length) {
-      if (++work % 128 === 0) yield* Effect.yieldNow();
+      if (++work % 128 === 0) yield* Effect.yieldNow;
       if (tokens.length >= (options.maxTokens ?? 100_000))
         return yield* Effect.fail(
           new ParseError({ message: "Token limit exceeded", span: span(source.id, i, i) }),
@@ -118,7 +118,7 @@ export const lex = (
       const start = i;
       while (i < text.length && !text.startsWith(tagLeft, i) && !text.startsWith(outputLeft, i)) {
         i++;
-        if (i % 8192 === 0) yield* Effect.yieldNow();
+        if (i % 8192 === 0) yield* Effect.yieldNow;
       }
       addText(start, i);
       if (i === text.length) break;
@@ -140,7 +140,7 @@ export const lex = (
       const lineSyntax = kind === "tag" && /^\s*(?:liquid\b|#)/.test(text.slice(offset));
       let quote = "";
       while (i < text.length) {
-        if (i % 8192 === 0) yield* Effect.yieldNow();
+        if (i % 8192 === 0) yield* Effect.yieldNow;
         if (lineSyntax && text.startsWith(close, i)) break;
         if (lineSyntax) {
           i++;

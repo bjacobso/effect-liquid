@@ -474,7 +474,7 @@ export const parse = (
           throw error;
         },
       });
-      if (!result.done) yield* Effect.yieldNow();
+      if (!result.done) yield* Effect.yieldNow;
     } while (!result.done);
     const body = result.value;
     return {

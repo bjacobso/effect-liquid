@@ -44,7 +44,11 @@ const tasks = {
     budgetMilliseconds: 200,
   },
   largeLoopStream: {
-    effect: Stream.runFold(Liquid.renderStream(loop), "", (a, b) => a + b),
+    effect: Stream.runFold(
+      Liquid.renderStream(loop),
+      () => "",
+      (a, b) => a + b,
+    ),
     iterations: 10,
     warmup: 3,
     budgetMilliseconds: 200,
