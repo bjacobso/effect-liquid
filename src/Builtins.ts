@@ -17,103 +17,107 @@ import { filters as stringFilters } from "./StringFilters.js";
 import { filters as urlFilters } from "./UrlFilters.js";
 import { empty, isArray, numeric, stringify, type Value } from "./Value.js";
 
-const entries: [string, Filter<BuiltinFilterError>][] = [
-  ...stringFilters,
-  ...urlFilters,
-  ...base64Filters,
-  ...cryptoFilters,
-  ...dateFilters,
-  ...mathFilters,
-  ...collectionFilters,
-].map(([name, filter]) => [name, filter]);
+function buildEntries(): [string, Filter<BuiltinFilterError>][] {
+  const entries: [string, Filter<BuiltinFilterError>][] = [
+    ...stringFilters,
+    ...urlFilters,
+    ...base64Filters,
+    ...cryptoFilters,
+    ...dateFilters,
+    ...mathFilters,
+    ...collectionFilters,
+  ].map(([name, filter]) => [name, filter]);
 
-const define = (
-  name: string,
-  signature: Signature,
-  run: (
-    v: Value,
-    a: readonly Value[],
-    n: Readonly<Record<string, Value>>,
-    context?: FilterCallContext,
-  ) => Value | undefined,
-) =>
-  entries.push([
-    name,
-    { signature, run: (v, a, n, context) => Effect.sync(() => run(v, a, n, context)) },
-  ]);
+  const define = (
+    name: string,
+    signature: Signature,
+    run: (
+      v: Value,
+      a: readonly Value[],
+      n: Readonly<Record<string, Value>>,
+      context?: FilterCallContext,
+    ) => Value | undefined,
+  ) =>
+    entries.push([
+      name,
+      { signature, run: (v, a, n, context) => Effect.sync(() => run(v, a, n, context)) },
+    ]);
 
-define(
-  "default",
-  {
-    input: "any",
-    output: "input",
-    minArgs: 1,
-    maxArgs: 1,
-    positionalArguments: ["any"],
-    namedArguments: { allow_false: "boolean" },
-    coercion: { input: "none", arguments: ["none"] },
-    defaultBehavior: { fallbackOn: ["nil", "empty", "false"], allowFalseOption: "allow_false" },
-  },
-  (v, a, n) =>
-    v === null ||
-    ((typeof v === "string" || isArray(v)) && empty(v)) ||
-    (v === false && n.allow_false !== true)
-      ? (a[0] ?? null)
-      : v,
-);
-
-define(
-  "raw",
-  { input: "any", output: "input", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
-  (v) => v,
-);
-
-for (const name of ["json", "jsonify", "inspect"])
   define(
-    name,
+    "default",
     {
       input: "any",
-      output: "string",
-      minArgs: 0,
+      output: "input",
+      minArgs: 1,
       maxArgs: 1,
       positionalArguments: ["any"],
+      namedArguments: { allow_false: "boolean" },
       coercion: { input: "none", arguments: ["none"] },
+      defaultBehavior: { fallbackOn: ["nil", "empty", "false"], allowFalseOption: "allow_false" },
     },
-    (v, a) =>
-      JSON.stringify(
-        v,
-        null,
-        typeof a[0] === "string" || typeof a[0] === "number" ? a[0] : undefined,
-      ),
+    (v, a, n) =>
+      v === null ||
+      ((typeof v === "string" || isArray(v)) && empty(v)) ||
+      (v === false && n.allow_false !== true)
+        ? (a[0] ?? null)
+        : v,
   );
 
-define(
-  "to_integer",
-  { input: "any", output: "number", minArgs: 0, maxArgs: 0, coercion: { input: "number" } },
-  (v) => numeric(v),
-);
+  define(
+    "raw",
+    { input: "any", output: "input", minArgs: 0, maxArgs: 0, coercion: { input: "none" } },
+    (v) => v,
+  );
 
-for (const operation of ["where", "reject", "find", "find_index", "has", "group_by"] as const)
-  entries.push([
-    `${operation}_exp`,
-    {
-      expression: operation,
-      signature: {
+  for (const name of ["json", "jsonify", "inspect"])
+    define(
+      name,
+      {
         input: "any",
-        output:
-          operation === "where" || operation === "reject" || operation === "group_by"
-            ? "array"
-            : operation === "has"
-              ? "boolean"
-              : "unknown",
-        minArgs: 2,
-        maxArgs: 2,
-        argument: "string",
-        positionalArguments: ["string", "string"],
-        coercion: { input: "array", arguments: ["none", "none"] },
+        output: "string",
+        minArgs: 0,
+        maxArgs: 1,
+        positionalArguments: ["any"],
+        coercion: { input: "none", arguments: ["none"] },
       },
-    },
-  ]);
+      (v, a) =>
+        JSON.stringify(
+          v,
+          null,
+          typeof a[0] === "string" || typeof a[0] === "number" ? a[0] : undefined,
+        ),
+    );
+
+  define(
+    "to_integer",
+    { input: "any", output: "number", minArgs: 0, maxArgs: 0, coercion: { input: "number" } },
+    (v) => numeric(v),
+  );
+
+  for (const operation of ["where", "reject", "find", "find_index", "has", "group_by"] as const)
+    entries.push([
+      `${operation}_exp`,
+      {
+        expression: operation,
+        signature: {
+          input: "any",
+          output:
+            operation === "where" || operation === "reject" || operation === "group_by"
+              ? "array"
+              : operation === "has"
+                ? "boolean"
+                : "unknown",
+          minArgs: 2,
+          maxArgs: 2,
+          argument: "string",
+          positionalArguments: ["string", "string"],
+          coercion: { input: "array", arguments: ["none", "none"] },
+        },
+      },
+    ]);
+
+  return entries;
+}
 
 const allocatingArrays = new Set([
   "reverse",
@@ -175,27 +179,31 @@ const preserveProvenance = new Set([
   "reject_exp",
 ]);
 
-export const registry: PipeableRegistry<BuiltinFilterError> = mergeRegistry(emptyRegistry, {
-  filters: new Map(
-    entries.map(([name, filter]) => [
-      name,
-      {
-        ...filter,
-        ...("expression" in filter
-          ? {}
-          : {
-              allocation:
-                filter.allocation ??
-                ((value: Value, args: readonly Value[]) => allocation(name, value, args)),
-            }),
-        analysis: {
-          provenance: preserveProvenance.has(name)
-            ? "input"
-            : filter.signature?.output === "string" || filter.signature?.output === "number"
-              ? "independent"
-              : "unknown",
+function buildRegistry(): PipeableRegistry<BuiltinFilterError> {
+  return mergeRegistry(emptyRegistry, {
+    filters: new Map(
+      buildEntries().map(([name, filter]) => [
+        name,
+        {
+          ...filter,
+          ...("expression" in filter
+            ? {}
+            : {
+                allocation:
+                  filter.allocation ??
+                  ((value: Value, args: readonly Value[]) => allocation(name, value, args)),
+              }),
+          analysis: {
+            provenance: preserveProvenance.has(name)
+              ? "input"
+              : filter.signature?.output === "string" || filter.signature?.output === "number"
+                ? "independent"
+                : "unknown",
+          },
         },
-      },
-    ]),
-  ),
-});
+      ]),
+    ),
+  });
+}
+
+export const registry: PipeableRegistry<BuiltinFilterError> = /*#__PURE__*/ buildRegistry();

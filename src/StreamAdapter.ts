@@ -10,7 +10,7 @@ export interface ReadableStreamOptions<R = never> {
   readonly highWaterMark?: number;
 }
 
-const textEncoder = new TextEncoder();
+const textEncoder = /*#__PURE__*/ new TextEncoder();
 
 function createWebStream<A, E, R>(
   stream: Stream.Stream<string, E, R>,
@@ -64,7 +64,7 @@ export const toReadableStream: {
   (
     options?: ReadableStreamOptions<never>,
   ): <E>(stream: Stream.Stream<string, E, never>) => ReadableStream<string>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R = never>(
     stream: Stream.Stream<string, E, R>,
@@ -94,7 +94,7 @@ export const toByteReadableStream: {
   (
     options?: ReadableStreamOptions<never>,
   ): <E>(stream: Stream.Stream<string, E, never>) => ReadableStream<Uint8Array>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R = never>(
     stream: Stream.Stream<string, E, R>,
@@ -123,7 +123,7 @@ export const toReadableStreamEffect: {
   }): <E, R>(
     stream: Stream.Stream<string, E, R>,
   ) => Effect.Effect<ReadableStream<string>, never, R>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R>(
     stream: Stream.Stream<string, E, R>,
@@ -147,7 +147,7 @@ export const toByteReadableStreamEffect: {
   }): <E, R>(
     stream: Stream.Stream<string, E, R>,
   ) => Effect.Effect<ReadableStream<Uint8Array>, never, R>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R>(
     stream: Stream.Stream<string, E, R>,

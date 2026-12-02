@@ -3,7 +3,7 @@ import { BuiltinFilterError } from "./Diagnostic.js";
 import type { NativeFilter } from "./Filter.js";
 import { stringify } from "./Value.js";
 
-const encoder = new TextEncoder();
+const encoder = /*#__PURE__*/ new TextEncoder();
 const hex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 

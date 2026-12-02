@@ -153,12 +153,10 @@
     "conformance:fetch": "node scripts/conformance/fetch.mjs",
     "conformance:import": "node scripts/conformance/import.mjs"
   },
-  "dependencies": {
-    "@effect/platform": "^0.97.2",
-    "@effect/platform-node": "^0.108.2"
-  },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
+    "@effect/platform": "0.97.2",
+    "@effect/platform-node": "0.108.2",
     "@types/node": "22.15.30",
     "effect": "3.22.2",
     "esbuild": "0.25.5",
@@ -170,7 +168,17 @@
     "yaml": "2.8.1"
   },
   "peerDependencies": {
+    "@effect/platform": "^0.97.2",
+    "@effect/platform-node": "^0.108.2",
     "effect": "^3.22.2"
+  },
+  "peerDependenciesMeta": {
+    "@effect/platform": {
+      "optional": true
+    },
+    "@effect/platform-node": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.12.0"

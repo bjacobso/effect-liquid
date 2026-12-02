@@ -146,7 +146,7 @@ function makeRegistry<E = never, R = never>(
   return registry;
 }
 
-export const empty: TagRegistry = makeRegistry(new Map());
+export const empty: TagRegistry = /*#__PURE__*/ makeRegistry(new Map());
 
 export function inline<E = never, R = never>(
   definition: Omit<InlineTag<E, R>, "kind">,
@@ -170,7 +170,7 @@ export const add: {
     name: string,
     tag: Tag<E2, R2>,
   ): TagRegistry<E | E2, R | R2>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   3,
   <E, R, E2, R2>(
     registry: TagRegistry<E, R>,
@@ -188,7 +188,7 @@ export const merge: {
     right: TagRegistry<E2, R2>,
   ): <E, R>(left: TagRegistry<E, R>) => TagRegistry<E | E2, R | R2>;
   <E, R, E2, R2>(left: TagRegistry<E, R>, right: TagRegistry<E2, R2>): TagRegistry<E | E2, R | R2>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   2,
   <E, R, E2, R2>(
     left: TagRegistry<E, R>,
@@ -205,8 +205,10 @@ export const merge: {
 export const lookup: {
   (name: string): <E, R>(registry: TagRegistry<E, R>) => Tag<E, R> | undefined;
   <E, R>(registry: TagRegistry<E, R>, name: string): Tag<E, R> | undefined;
-} = Fn.dual(2, <E, R>(registry: TagRegistry<E, R>, name: string): Tag<E, R> | undefined =>
-  registry.tags.get(name),
+} = /*#__PURE__*/ Fn.dual(
+  2,
+  <E, R>(registry: TagRegistry<E, R>, name: string): Tag<E, R> | undefined =>
+    registry.tags.get(name),
 );
 
 /**

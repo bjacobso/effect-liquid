@@ -3,7 +3,7 @@ import type { NativeFilter } from "./Filter.js";
 import { stringify } from "./Value.js";
 
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const encoder = new TextEncoder();
+const encoder = /*#__PURE__*/ new TextEncoder();
 // Preserve a leading BOM, just as other decoded UTF-8 characters are preserved.
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 

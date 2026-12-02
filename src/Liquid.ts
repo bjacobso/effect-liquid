@@ -45,7 +45,7 @@ export const analyze: {
     registry?: Registry<E | BuiltinFilterError, R>,
     tags?: AnyTagRegistry,
   ): Effect.Effect<Analysis>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isDocument(args[0]),
   <E = never, R = never>(
     document: Document,
@@ -68,7 +68,7 @@ export const check: {
     registry?: Registry<E | BuiltinFilterError, R>,
     tags?: AnyTagRegistry,
   ): Effect.Effect<CheckResult>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isDocument(args[0]),
   <E = never, R = never>(
     document: Document,
@@ -122,7 +122,7 @@ export const renderStream: {
   ): (
     document: Document,
   ) => Stream.Stream<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isDocument(args[0]),
   <EF = never, RF = never, ET = never, RT = never>(
     document: Document,
@@ -198,7 +198,7 @@ export const render: {
   ): (
     document: Document,
   ) => Effect.Effect<string, Failure<EF, ET>, RF | RT | RenderConfig | TemplateLoader>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isDocument(args[0]),
   <EF = never, RF = never, ET = never, RT = never>(
     document: Document,
@@ -251,4 +251,4 @@ export {
   type TemplateCacheStats,
 } from "./TemplateLoader.js";
 export { liquid } from "./TypedLiquid.js";
-export const layer = Layer.merge(renderLayer(), memory());
+export const layer = /*#__PURE__*/ Layer.merge(/*#__PURE__*/ renderLayer(), /*#__PURE__*/ memory());

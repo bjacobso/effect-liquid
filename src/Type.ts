@@ -103,7 +103,7 @@ export const nullish = (type: Type): Type =>
 export const equals: {
   (b: Type | undefined): (a: Type | undefined) => boolean;
   (a: Type | undefined, b: Type | undefined): boolean;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   2,
   (a: Type | undefined, b: Type | undefined): boolean =>
     a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b)),
@@ -154,7 +154,9 @@ function assignableImpl(actual: Type, expected: Type, depth = 0): boolean {
 export const assignable: {
   (expected: Type): (actual: Type) => boolean;
   (actual: Type, expected: Type): boolean;
-} = Fn.dual(2, (actual: Type, expected: Type): boolean => assignableImpl(actual, expected, 0));
+} = /*#__PURE__*/ Fn.dual(2, (actual: Type, expected: Type): boolean =>
+  assignableImpl(actual, expected, 0),
+);
 export function isType(value: unknown, depth = 0): value is Type {
   if (depth > 64 || !value || typeof value !== "object" || !("_tag" in value)) return false;
   const v = value as Record<string, unknown>;

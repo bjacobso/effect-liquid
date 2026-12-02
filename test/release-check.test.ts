@@ -13,6 +13,7 @@ interface PackageJson {
   readonly files: readonly string[];
   readonly engines: Readonly<Record<string, string>>;
   readonly peerDependencies: Readonly<Record<string, string>>;
+  readonly peerDependenciesMeta?: Readonly<Record<string, { readonly optional?: boolean }>>;
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
 }
@@ -133,10 +134,55 @@ describe("release verification", () => {
       `installed effect ${effectPkg.version} satisfies ${effectPeer}`,
     ).toBe(true);
 
+    // @effect/platform and @effect/platform-node must be optional peerDependencies, not runtime dependencies
+    expect(pkg.dependencies).toBeUndefined();
+    expect(pkg.peerDependencies["@effect/platform"]).toMatch(/^\^\d+\.\d+\.\d+$/);
+    expect(pkg.peerDependencies["@effect/platform-node"]).toMatch(/^\^\d+\.\d+\.\d+$/);
+    expect(pkg.peerDependenciesMeta?.["@effect/platform"]?.optional).toBe(true);
+    expect(pkg.peerDependenciesMeta?.["@effect/platform-node"]?.optional).toBe(true);
+
     // LiquidJS must never be a runtime or peer dependency
     expect(pkg.dependencies?.liquidjs).toBeUndefined();
     expect(pkg.peerDependencies.liquidjs).toBeUndefined();
     expect(pkg.devDependencies?.liquidjs).toBeDefined();
+  });
+
+  it("tree-shakes unused static analysis and runtime modules from Liquid and root barrels", async () => {
+    const bundle = async (contents: string) => {
+      const result = await build({
+        stdin: { contents, resolveDir: repoRoot, loader: "js" },
+        bundle: true,
+        minify: true,
+        platform: "browser",
+        format: "esm",
+        external: ["effect", "effect/*"],
+        write: false,
+        metafile: true,
+      });
+      expect(result.errors).toEqual([]);
+      const output = Object.values(result.metafile!.outputs)[0]!;
+      const usedDistModules = Object.entries(output.inputs)
+        .filter(([file, info]) => file.startsWith("dist/") && info.bytesInOutput > 0)
+        .map(([file]) => file);
+      return { bytes: output.bytes, usedDistModules };
+    };
+
+    for (const entry of ["./dist/Liquid.js", "./dist/index.js"]) {
+      const renderBundle = await bundle(`export { parse, render, layer } from "${entry}";`);
+      expect(renderBundle.usedDistModules).not.toContain("dist/Check.js");
+      expect(renderBundle.usedDistModules).not.toContain("dist/Analyze.js");
+      expect(renderBundle.usedDistModules).not.toContain("dist/Project.js");
+      expect(renderBundle.usedDistModules).not.toContain("dist/CheckProject.js");
+      expect(renderBundle.usedDistModules).not.toContain("dist/StreamAdapter.js");
+      expect(renderBundle.usedDistModules).not.toContain("dist/TypedLiquid.js");
+      expect(renderBundle.bytes).toBeLessThan(70 * 1024);
+
+      const parseOnlyBundle = await bundle(`export { parse } from "${entry}";`);
+      expect(parseOnlyBundle.usedDistModules).not.toContain("dist/Render.js");
+      expect(parseOnlyBundle.usedDistModules).not.toContain("dist/Check.js");
+      expect(parseOnlyBundle.usedDistModules).not.toContain("dist/Analyze.js");
+      expect(parseOnlyBundle.bytes).toBeLessThan(25 * 1024);
+    }
   });
 
   it("executes README quickstart snippets against the built package exports", async () => {

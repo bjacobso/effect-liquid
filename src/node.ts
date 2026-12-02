@@ -79,7 +79,7 @@ export const toNodeReadable: {
     options: NodeReadableOptions<R> & { readonly runtime: Runtime.Runtime<R> },
   ): <E>(stream: Stream.Stream<string, E, R>) => Readable;
   (options?: NodeReadableOptions<never>): <E>(stream: Stream.Stream<string, E, never>) => Readable;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R = never>(
     stream: Stream.Stream<string, E, R>,
@@ -102,7 +102,7 @@ export const toNodeReadableEffect: {
     readonly encoding?: BufferEncoding | null;
     readonly highWaterMark?: number;
   }): <E, R>(stream: Stream.Stream<string, E, R>) => Effect.Effect<Readable, never, R>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   (args) => isStream(args[0]),
   <E, R>(
     stream: Stream.Stream<string, E, R>,

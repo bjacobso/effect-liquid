@@ -7,7 +7,7 @@ export type { DateOptions };
 
 export const DEFAULT_DATE_FORMAT = "%A, %B %-e, %Y at %-l:%M %P %z";
 
-export const dateOptionsRef = FiberRef.unsafeMake<DateOptions>({});
+export const dateOptionsRef = /*#__PURE__*/ FiberRef.unsafeMake<DateOptions>({});
 
 const months = [
   "January",

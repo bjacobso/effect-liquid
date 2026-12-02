@@ -78,7 +78,7 @@ const RegistryProto = {
 const makeRegistry = <E, R>(filters: ReadonlyMap<string, Filter<E, R>>): PipeableRegistry<E, R> =>
   Object.assign(Object.create(RegistryProto), { filters });
 
-export const empty: PipeableRegistry = makeRegistry(new Map());
+export const empty: PipeableRegistry = /*#__PURE__*/ makeRegistry(new Map());
 
 export const add: {
   <E2, R2>(
@@ -90,7 +90,7 @@ export const add: {
     name: string,
     filter: Filter<E2, R2>,
   ): PipeableRegistry<E | E2, R | R2>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   3,
   <E, R, E2, R2>(
     registry: Registry<E, R>,
@@ -108,7 +108,7 @@ export const merge: {
     that: Registry<E2, R2>,
   ): <E, R>(self: Registry<E, R>) => PipeableRegistry<E | E2, R | R2>;
   <E, R, E2, R2>(self: Registry<E, R>, that: Registry<E2, R2>): PipeableRegistry<E | E2, R | R2>;
-} = Fn.dual(
+} = /*#__PURE__*/ Fn.dual(
   2,
   <E, R, E2, R2>(
     self: Registry<E, R>,
