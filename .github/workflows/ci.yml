@@ -44,7 +44,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build and test
-        run: pnpm test
+        run: pnpm exec turbo run test
       - name: Check conformance
         run: pnpm conformance:check
         if: matrix.node == 24

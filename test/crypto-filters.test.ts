@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { Effect } from "effect";
-import { build } from "esbuild";
+import { resolve } from "node:path";
+import { rolldown } from "rolldown";
 import { Liquid as Reference } from "liquidjs";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -48,19 +49,35 @@ it("exposes string results to the checker", async () => {
 });
 
 it("runs in a browser bundle with Web Crypto and no Node globals", async () => {
-  const bundle = await build({
-    stdin: {
-      contents: `import { Effect } from "effect"; import { registry } from "./src/Builtins.js";
-export const run = (name, value, key) => Effect.runPromise(registry.filters.get(name).run(value, [key], {}));`,
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
+  const virtualEntry = resolve(process.cwd(), "__virtual_crypto_test__.js");
+  const built = await rolldown({
+    input: virtualEntry,
     platform: "browser",
-    format: "iife",
-    globalName: "cryptoTest",
-    write: false,
+    plugins: [
+      {
+        name: "virtual-entry",
+        resolveId(id) {
+          if (id === virtualEntry) return id;
+          return null;
+        },
+        load(id) {
+          if (id === virtualEntry) {
+            return `import { Effect } from "effect"; import { registry } from "./src/Builtins.js";
+export const run = (name, value, key) => Effect.runPromise(registry.filters.get(name).run(value, [key], {}));`;
+          }
+          return null;
+        },
+      },
+    ],
   });
-  const api = runInNewContext(`${bundle.outputFiles[0]!.text}; cryptoTest`, {
+  let code: string;
+  try {
+    const { output } = await built.generate({ format: "iife", name: "cryptoTest" });
+    code = output.find((item) => item.type === "chunk")!.code;
+  } finally {
+    await built.close();
+  }
+  const api = runInNewContext(`${code}; cryptoTest`, {
     crypto,
     TextEncoder,
     TextDecoder,

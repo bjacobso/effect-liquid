@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { Effect, Layer, Stream } from "effect";
-import { build } from "esbuild";
+import { resolve } from "node:path";
+import { rolldown } from "rolldown";
 import { Liquid as Reference } from "liquidjs";
 import { describe, expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -59,19 +60,35 @@ describe("date configuration", () => {
       }
   });
   it("formats in a browser bundle with Intl and no Node globals", async () => {
-    const bundle = await build({
-      stdin: {
-        contents: `import { Effect } from 'effect'; import { registry } from './src/Builtins.js';
-export const run = () => Effect.runPromise(registry.filters.get('date').run('2024-07-31T20:24:00Z', ['%a %b %z'], {}, { missingArguments: [], specialArguments: [], jekyllWhere: false, date: { timezoneOffset: 'Asia/Shanghai', locale: 'zh-CN' } }));`,
-        resolveDir: process.cwd(),
-      },
-      bundle: true,
+    const virtualEntry = resolve(process.cwd(), "__virtual_date_test__.js");
+    const built = await rolldown({
+      input: virtualEntry,
       platform: "browser",
-      format: "iife",
-      globalName: "dateTest",
-      write: false,
+      plugins: [
+        {
+          name: "virtual-entry",
+          resolveId(id) {
+            if (id === virtualEntry) return id;
+            return null;
+          },
+          load(id) {
+            if (id === virtualEntry) {
+              return `import { Effect } from 'effect'; import { registry } from './src/Builtins.js';
+export const run = () => Effect.runPromise(registry.filters.get('date').run('2024-07-31T20:24:00Z', ['%a %b %z'], {}, { missingArguments: [], specialArguments: [], jekyllWhere: false, date: { timezoneOffset: 'Asia/Shanghai', locale: 'zh-CN' } }));`;
+            }
+            return null;
+          },
+        },
+      ],
     });
-    const api = runInNewContext(`${bundle.outputFiles[0]!.text}; dateTest`, {
+    let code: string;
+    try {
+      const { output } = await built.generate({ format: "iife", name: "dateTest" });
+      code = output.find((item) => item.type === "chunk")!.code;
+    } finally {
+      await built.close();
+    }
+    const api = runInNewContext(`${code}; dateTest`, {
       Intl,
       TextEncoder,
       TextDecoder,

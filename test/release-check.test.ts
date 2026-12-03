@@ -3,7 +3,7 @@ import { builtinModules } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { build, type Plugin } from "esbuild";
+import { rolldown, type Plugin } from "rolldown";
 import { describe, expect, it } from "vitest";
 
 interface PackageJson {
@@ -68,7 +68,7 @@ describe("release verification", () => {
     }
   });
 
-  it("bundles all core entry points for browser targets via esbuild without Node builtins", async () => {
+  it("bundles all core entry points for browser targets via rolldown without Node builtins", async () => {
     const pkg = await readPackageJson();
     const coreEntries = Object.entries(pkg.exports)
       .filter(([subpath]) => subpath !== "./node")
@@ -80,33 +80,31 @@ describe("release verification", () => {
     const forbiddenImports: string[] = [];
     const rejectNodeBuiltins: Plugin = {
       name: "reject-node-builtins",
-      setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /.*/ }, (args) => {
-          if (args.path.startsWith("node:") || nodeBuiltinSet.has(args.path)) {
-            forbiddenImports.push(`${args.importer} -> ${args.path}`);
-            return { errors: [{ text: `Node builtin imported in browser bundle: ${args.path}` }] };
-          }
-          return null;
-        });
+      resolveId(source, importer) {
+        if (source.startsWith("node:") || nodeBuiltinSet.has(source)) {
+          forbiddenImports.push(`${importer ?? "<entry>"} -> ${source}`);
+          throw new Error(`Node builtin imported in browser bundle: ${source}`);
+        }
+        return null;
       },
     };
 
-    const result = await build({
-      entryPoints: coreEntries,
-      bundle: true,
+    const bundle = await rolldown({
+      input: coreEntries,
       platform: "browser",
-      format: "esm",
-      outdir: "browser-out",
-      write: false,
-      metafile: true,
       plugins: [rejectNodeBuiltins],
     });
-
-    expect(forbiddenImports).toEqual([]);
-    expect(result.errors).toEqual([]);
-    const inputPaths = Object.keys(result.metafile!.inputs);
-    expect(inputPaths.some((p) => /(?:src|dist)\/node\.(?:ts|js)$/.test(p))).toBe(false);
-    expect(inputPaths.some((p) => p.includes("@effect/platform-node"))).toBe(false);
+    try {
+      const { output } = await bundle.generate({ format: "esm" });
+      expect(forbiddenImports).toEqual([]);
+      const inputPaths = output
+        .filter((item) => item.type === "chunk")
+        .flatMap((chunk) => chunk.moduleIds);
+      expect(inputPaths.some((p) => /(?:src|dist)\/node\.(?:ts|js)$/.test(p))).toBe(false);
+      expect(inputPaths.some((p) => p.includes("@effect/platform-node"))).toBe(false);
+    } finally {
+      await bundle.close();
+    }
   }, 30_000);
 
   it("satisfies peer dependency bounds, Node engine requirements, and dev-only oracle separation", async () => {
@@ -148,23 +146,40 @@ describe("release verification", () => {
   });
 
   it("tree-shakes unused static analysis and runtime modules from Liquid and root barrels", async () => {
+    const virtualEntry = resolve(repoRoot, "__virtual_treeshake_entry__.js");
     const bundle = async (contents: string) => {
-      const result = await build({
-        stdin: { contents, resolveDir: repoRoot, loader: "js" },
-        bundle: true,
-        minify: true,
+      const built = await rolldown({
+        input: virtualEntry,
         platform: "browser",
-        format: "esm",
-        external: ["effect", "effect/*"],
-        write: false,
-        metafile: true,
+        external: [/^effect(\/.*)?$/],
+        plugins: [
+          {
+            name: "virtual-entry",
+            resolveId(id) {
+              if (id === virtualEntry) return id;
+              return null;
+            },
+            load(id) {
+              if (id === virtualEntry) return contents;
+              return null;
+            },
+          },
+        ],
       });
-      expect(result.errors).toEqual([]);
-      const output = Object.values(result.metafile!.outputs)[0]!;
-      const usedDistModules = Object.entries(output.inputs)
-        .filter(([file, info]) => file.startsWith("dist/") && info.bytesInOutput > 0)
-        .map(([file]) => file);
-      return { bytes: output.bytes, usedDistModules };
+      try {
+        const { output } = await built.generate({ format: "esm", minify: true });
+        const chunk = output.find((item) => item.type === "chunk")!;
+        const prefix = `${repoRoot}/`;
+        const usedDistModules = Object.entries(chunk.modules)
+          .filter(([file, info]) => {
+            const rel = file.startsWith(prefix) ? file.slice(prefix.length) : file;
+            return rel.startsWith("dist/") && info.renderedLength > 0;
+          })
+          .map(([file]) => (file.startsWith(prefix) ? file.slice(prefix.length) : file));
+        return { bytes: Buffer.byteLength(chunk.code, "utf8"), usedDistModules };
+      } finally {
+        await built.close();
+      }
     };
 
     for (const entry of ["./dist/Liquid.js", "./dist/index.js"]) {

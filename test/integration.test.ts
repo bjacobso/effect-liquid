@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { build } from "esbuild";
+import { rolldown } from "rolldown";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
 import { fileLoader } from "../src/node.js";
@@ -136,17 +136,19 @@ it("has identical string and stream output for captures and loops", async () => 
   expect(result).toEqual(["A123/A123", "A123/A123"]);
 });
 it("bundles the parser for browsers without runtime or checker imports", async () => {
-  const bundle = await build({
-    entryPoints: ["src/Parser.ts"],
-    bundle: true,
+  const built = await rolldown({
+    input: "src/Parser.ts",
     platform: "browser",
-    format: "esm",
-    write: false,
-    metafile: true,
   });
-  expect(
-    Object.keys(bundle.metafile!.inputs).some((p) => /src\/(Render|Check|node)\.ts/.test(p)),
-  ).toBe(false);
+  try {
+    const { output } = await built.generate({ format: "esm" });
+    const moduleIds = output
+      .filter((item) => item.type === "chunk")
+      .flatMap((chunk) => chunk.moduleIds);
+    expect(moduleIds.some((p) => /src\/(Render|Check|node)\.ts/.test(p))).toBe(false);
+  } finally {
+    await built.close();
+  }
 });
 it("runs the packaged ESM API and CLI", () => {
   expect(

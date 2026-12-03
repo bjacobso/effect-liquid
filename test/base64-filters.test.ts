@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { Effect, Layer, Stream } from "effect";
-import { build } from "esbuild";
+import { resolve } from "node:path";
+import { rolldown } from "rolldown";
 import { Liquid as Reference } from "liquidjs";
 import { expect, it } from "vitest";
 import * as Liquid from "../src/Liquid.js";
@@ -106,20 +107,36 @@ it("exposes string result types and preserves ordinary variable analysis", async
 });
 
 it("runs the same encoding filters in a browser bundle without Node globals", async () => {
-  const bundle = await build({
-    stdin: {
-      contents: `import { Effect } from "effect"; import { registry } from "./src/Builtins.js";
-export const run = (name, value) => Effect.runPromise(registry.filters.get(name).run(value, [], {}));`,
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
+  const virtualEntry = resolve(process.cwd(), "__virtual_base64_test__.js");
+  const built = await rolldown({
+    input: virtualEntry,
     platform: "browser",
-    format: "iife",
-    globalName: "base64Test",
-    write: false,
+    plugins: [
+      {
+        name: "virtual-entry",
+        resolveId(id) {
+          if (id === virtualEntry) return id;
+          return null;
+        },
+        load(id) {
+          if (id === virtualEntry) {
+            return `import { Effect } from "effect"; import { registry } from "./src/Builtins.js";
+export const run = (name, value) => Effect.runPromise(registry.filters.get(name).run(value, [], {}));`;
+          }
+          return null;
+        },
+      },
+    ],
   });
+  let code: string;
+  try {
+    const { output } = await built.generate({ format: "iife", name: "base64Test" });
+    code = output.find((item) => item.type === "chunk")!.code;
+  } finally {
+    await built.close();
+  }
   const context = { TextEncoder, TextDecoder, URL, setTimeout, clearTimeout };
-  const api = runInNewContext(`${bundle.outputFiles[0]!.text}; base64Test`, context) as {
+  const api = runInNewContext(`${code}; base64Test`, context) as {
     run: (name: string, value: string) => Promise<string>;
   };
   expect(await api.run("base64_encode", "你好😀")).toBe("5L2g5aW98J+YgA==");
