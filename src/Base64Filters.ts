@@ -1,28 +1,14 @@
 import { Effect } from "effect";
+import { Base64 } from "effect/encoding";
 import type { NativeFilter } from "./Filter.js";
 import { stringify } from "./Value.js";
 
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const encoder = /*#__PURE__*/ new TextEncoder();
 // Preserve a leading BOM, just as other decoded UTF-8 characters are preserved.
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 function encode(text: string): string {
-  const bytes = encoder.encode(text);
-  const parts: string[] = [];
-  let chunk = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const word = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    chunk += alphabet[(word >>> 18) & 63]! + alphabet[(word >>> 12) & 63]!;
-    chunk += i + 1 < bytes.length ? alphabet[(word >>> 6) & 63]! : "=";
-    chunk += i + 2 < bytes.length ? alphabet[word & 63]! : "=";
-    if (chunk.length >= 8192) {
-      parts.push(chunk);
-      chunk = "";
-    }
-  }
-  parts.push(chunk);
-  return parts.join("");
+  return Base64.encode(text);
 }
 
 function decode(text: string): string {
