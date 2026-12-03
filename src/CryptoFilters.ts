@@ -1,34 +1,37 @@
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
+import { Digest, Mac, SecureRandom } from "effect/crypto";
+import { Hex } from "effect/encoding";
 import { BuiltinFilterError } from "./Diagnostic.js";
 import type { NativeFilter } from "./Filter.js";
 import { stringify } from "./Value.js";
 
 const encoder = /*#__PURE__*/ new TextEncoder();
-const hex = (bytes: ArrayBuffer): string =>
-  Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const macLayer = /*#__PURE__*/ Mac.layerWebCrypto.pipe(
+  /*#__PURE__*/ Layer.provide(SecureRandom.layerWebCrypto),
+);
 
 const digest = (text: string) =>
-  Effect.tryPromise({
-    try: async () => hex(await crypto.subtle.digest("SHA-256", encoder.encode(text))),
-    catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
-  });
+  Effect.gen(function* () {
+    const svc = yield* Digest.Digest;
+    return yield* svc.digestHex(Digest.sha256, encoder.encode(text));
+  }).pipe(
+    Effect.provide(Digest.layerWebCrypto),
+    Effect.catchDefect((cause) => Effect.fail(new BuiltinFilterError({ message: String(cause) }))),
+  );
 
 const hmac = (text: string, key: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      // HMAC pads an empty key with zero bytes. Web Crypto rejects zero-length raw keys.
-      const bytes = key ? encoder.encode(key) : new Uint8Array(64);
-      const imported = await crypto.subtle.importKey(
-        "raw",
-        bytes,
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"],
-      );
-      return hex(await crypto.subtle.sign("HMAC", imported, encoder.encode(text)));
-    },
-    catch: (cause) => new BuiltinFilterError({ message: String(cause) }),
-  });
+  Effect.gen(function* () {
+    const svc = yield* Mac.Mac;
+    // HMAC pads an empty key with zero bytes. Web Crypto rejects zero-length raw keys.
+    const keyBytes = key ? encoder.encode(key) : new Uint8Array(64);
+    const macKey = yield* Mac.key(Mac.hmacSha256, keyBytes);
+    const signature = yield* svc.sign(macKey, encoder.encode(text));
+    return Hex.encode(signature);
+  }).pipe(
+    Effect.provide(macLayer),
+    Effect.mapError((cause) => new BuiltinFilterError({ message: String(cause) })),
+    Effect.catchDefect((cause) => Effect.fail(new BuiltinFilterError({ message: String(cause) }))),
+  );
 
 export const filters: readonly (readonly [string, NativeFilter<BuiltinFilterError>])[] = [
   [
