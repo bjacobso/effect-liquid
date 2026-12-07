@@ -27,6 +27,7 @@ import {
   blank,
   empty,
   isArray,
+  isDate,
   lookup,
   normalize,
   stringify,
@@ -247,6 +248,10 @@ function get(state: State, name: string): Value | undefined {
   return undefined;
 }
 
+function isOrderedComparable(value: Value | undefined): value is boolean | number | string | Date {
+  return value != null && (typeof value !== "object" || isDate(value));
+}
+
 function enumerable(value: Value | undefined): readonly Value[] {
   if (isArray(value)) return value;
   if (typeof value === "string") return value ? [value] : [];
@@ -396,13 +401,13 @@ function* evaluate<E, R>(
             ? left.includes(stringify(right))
             : isArray(left) && left.some((x) => equal(x, right));
         case ">":
-          return left != null && right != null && left > right;
+          return isOrderedComparable(left) && isOrderedComparable(right) && left > right;
         case "<":
-          return left != null && right != null && left < right;
+          return isOrderedComparable(left) && isOrderedComparable(right) && left < right;
         case ">=":
-          return left != null && right != null && left >= right;
+          return isOrderedComparable(left) && isOrderedComparable(right) && left >= right;
         case "<=":
-          return left != null && right != null && left <= right;
+          return isOrderedComparable(left) && isOrderedComparable(right) && left <= right;
         default:
           return false;
       }
