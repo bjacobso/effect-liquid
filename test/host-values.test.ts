@@ -152,6 +152,27 @@ describe("Date host values", () => {
     }
   });
 
+  it("returns false without throwing for ordered comparisons on objects or arrays", async () => {
+    const jsEngine = new LiquidJS();
+    const cases: readonly [string, Record<string, unknown>][] = [
+      ["{% if x > 0 %}yes{% else %}no{% endif %}", { x: { a: 1 } }],
+      ["{% if x < 0 %}yes{% else %}no{% endif %}", { x: { a: 1 } }],
+      ["{% if x >= 0 %}yes{% else %}no{% endif %}", { x: { a: 1 } }],
+      ["{% if x <= 0 %}yes{% else %}no{% endif %}", { x: { a: 1 } }],
+      ["{% if 0 < x %}yes{% else %}no{% endif %}", { x: { a: 1 } }],
+      ["{% if x > y %}yes{% else %}no{% endif %}", { x: { a: 1 }, y: { a: 2 } }],
+      ["{% if x > 0 %}yes{% else %}no{% endif %}", { x: [{ a: 1 }] }],
+    ];
+    for (const [template, ctx] of cases) {
+      const actual = await renderWith(template, ctx);
+      expect(actual, template).toBe("no");
+      if (!Array.isArray(ctx.x)) {
+        const expected = await jsEngine.parseAndRender(template, ctx);
+        expect(actual, template).toBe(expected);
+      }
+    }
+  });
+
   it("still rejects Date subclasses, fake Date prototypes, arbitrary class instances, getters, and cycles", async () => {
     const at = Source.span("test", 0, 1);
     const expectInvalid = async (input: unknown, message: string) => {
