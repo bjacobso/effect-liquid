@@ -1,5 +1,12 @@
 # effect-liquid
 
+## 0.2.1
+
+### Patch Changes
+
+- 9830e37: Use `effect/crypto` (`Digest`, `Mac`) and `effect/encoding` (`Base64`, `Hex`) in `CryptoFilters` and `Base64Filters`.
+- a2bd97a: Return `false` instead of throwing an uncaught `TypeError` when evaluating ordered comparisons (`>`, `<`, `>=`, `<=`) on plain objects or arrays.
+
 ## 0.2.0
 
 ### Minor Changes
